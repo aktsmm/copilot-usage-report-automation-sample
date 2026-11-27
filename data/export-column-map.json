@@ -1,0 +1,25 @@
+{
+  "exportColumns": [
+    { "n": 1, "name": "Report Refresh Date", "candidates": ["Report Refresh Date"] },
+    { "n": 2, "name": "User Principal Name", "candidates": ["User Principal Name"] },
+    { "n": 3, "name": "Display Name", "candidates": ["Display Name"] },
+    { "n": 4, "name": "Last Activity Date", "candidates": ["Last Activity Date"] },
+    { "n": 5, "name": "Report Period", "candidates": ["Report Period"] },
+    { "n": 6, "name": "Prompts submitted for All Apps", "candidates": ["Prompts submitted for All Apps", "Prompts submitted for all apps"] },
+    { "n": 7, "name": "Prompts submitted for Copilot Chat (work)", "candidates": ["Prompts submitted for Copilot Chat (work)"] },
+    { "n": 8, "name": "Prompts submitted for Copilot Chat (web)", "candidates": ["Prompts submitted for Copilot Chat (web)"] },
+    { "n": 9, "name": "Active Usage Days for All Apps", "candidates": ["Active Usage Days for All Apps", "Active Usage Days for all apps"] },
+    { "n": 10, "name": "Last activity date of Copilot Chat (work) (UTC)", "candidates": ["Copilot Chat Work Last Activity Date", "Copilot Chat (work) Last Activity Date"] },
+    { "n": 11, "name": "Last activity date of Copilot Chat (web) (UTC)", "candidates": ["Copilot Chat Web Last Activity Date", "Copilot Chat (web) Last Activity Date"] },
+    { "n": 12, "name": "Last activity date of Teams Copilot (UTC)", "candidates": ["Microsoft Teams Copilot Last Activity Date"] },
+    { "n": 13, "name": "Last activity date of Word Copilot (UTC)", "candidates": ["Word Copilot Last Activity Date"] },
+    { "n": 14, "name": "Last activity date of Excel Copilot (UTC)", "candidates": ["Excel Copilot Last Activity Date"] },
+    { "n": 15, "name": "Last activity date of PowerPoint Copilot (UTC)", "candidates": ["PowerPoint Copilot Last Activity Date"] },
+    { "n": 16, "name": "Last activity date of Outlook Copilot (UTC)", "candidates": ["Outlook Copilot Last Activity Date"] },
+    { "n": 17, "name": "Last activity date of OneNote Copilot (UTC)", "candidates": ["OneNote Copilot Last Activity Date"] },
+    { "n": 18, "name": "Last activity date of Loop Copilot (UTC)", "candidates": ["Loop Copilot Last Activity Date"] },
+    { "n": 19, "name": "Last activity date of Microsoft 365 Copilot (app) (UTC)", "candidates": ["Microsoft 365 App Last Activity Date", "Microsoft 365 Copilot Last Activity Date"] },
+    { "n": 20, "name": "Last activity date of Edge (UTC)", "candidates": ["Edge Last Activity Date"] }
+  ],
+  "notInExport": ["Copilot Agent Last Activity Date", "Copilot Agents Last Activity Date"]
+}

@@ -1,0 +1,8 @@
+{
+  "tenantId": "00000000-0000-0000-0000-000000000000",
+  "siteUrl": "https://contoso.sharepoint.com/sites/report-destination",
+  "uploadScopes": ["Sites.Selected"],
+  "dataDirectory": "./output",
+  "masterPath": "./data/dept-master.csv",
+  "minUsers": 3
+}
