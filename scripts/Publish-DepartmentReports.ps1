@@ -131,7 +131,8 @@ try {
         })
     }
     $summary.Departments = @($files | Select-Object Department, Rows)
-    $publicCount = ($files | Measure-Object Rows -Sum).Sum
+    $publicCount = 0
+    foreach ($file in $files) { $publicCount += $file.Rows }
     if ($publicCount + $plan.Quarantine.Count -ne $source.Count) { throw '入力、公開用、隔離の件数が一致しません。' }
     if (-not $Apply) {
         [pscustomobject]@{ State = 'ValidatedDryRun'; InputRows = $source.Count; QuarantineCount = $plan.Quarantine.Count; Departments = $summary.Departments }

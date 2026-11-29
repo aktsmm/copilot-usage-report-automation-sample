@@ -211,6 +211,10 @@ Describe 'Connect-ReportGraph' {
         Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Scopes = @('User.Read') } } -ModuleName Common
         { Connect-ReportGraph -Config ([pscustomobject]@{ TenantId = '' }) -Scopes @('Reports.Read.All') } | Should -Throw '*管理者の同意*'
     }
+    It 'サインインが失敗（タイムアウトなど）したら、管理者の同意を案内して停止する' {
+        Mock Connect-MgGraph { throw 'Authentication timed out after 120 seconds' } -ModuleName Common
+        { Connect-ReportGraph -Config ([pscustomobject]@{ TenantId = '' }) -Scopes @('Reports.Read.All') } | Should -Throw '*管理者の同意*'
+    }
     It 'テナントが違えば、停止する' {
         Mock Connect-MgGraph { } -ModuleName Common
         Mock Get-MgContext { [pscustomobject]@{ TenantId = 'other'; Scopes = @('Reports.Read.All') } } -ModuleName Common
@@ -220,6 +224,26 @@ Describe 'Connect-ReportGraph' {
         Mock Connect-MgGraph { } -ModuleName Common
         Mock Get-MgContext { [pscustomobject]@{ TenantId = 'mine'; Scopes = @('Reports.Read.All', 'User.Read.All') } } -ModuleName Common
         { Connect-ReportGraph -Config ([pscustomobject]@{ TenantId = 'mine' }) -Scopes @('Reports.Read.All') } | Should -Not -Throw
+    }
+}
+
+Describe '匿名化が有効なデータ（全件が隔離される）' -Skip:(-not $IsWindows) {
+    It '公開用が 0 件でも、異常終了せず、全件を隔離する' {
+        $work = New-TempDirectory
+        $out = Join-Path $work 'output'; [void](New-Item -ItemType Directory -Path $out)
+        $lines = Get-Content (Join-Path $script:Root 'data/sample-export.csv') -Encoding UTF8
+        $n = 0
+        $anon = foreach ($line in $lines) {
+            if ($n++ -eq 0) { $line; continue }
+            $id = ([guid]::NewGuid().ToString('N'))
+            $line -replace '"user\d+@contoso\.example"', ('"' + $id + '"')
+        }
+        $anon | Set-Content (Join-Path $out 'copilot-usage-user-detail-d28.csv') -Encoding UTF8
+        $config = Join-Path $work 'config.json'
+        (@{ dataDirectory = $out; masterPath = (Join-Path $script:Root 'data/dept-master.sample.csv'); minUsers = 3 } | ConvertTo-Json) | Set-Content $config
+        $result = & (Join-Path $script:Root 'scripts/Publish-DepartmentReports.ps1') -ConfigPath $config -Apply -PrepareOnly 3>$null
+        $result.State | Should -Be 'Prepared'
+        @(Get-ChildItem (Join-Path $out 'department-reports') -Recurse -Filter '*.csv' -ErrorAction SilentlyContinue).Count | Should -Be 0
     }
 }
 

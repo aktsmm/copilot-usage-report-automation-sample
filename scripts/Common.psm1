@@ -67,7 +67,10 @@ function Connect-ReportGraph {
     }
     $connect = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
     if ($Config.TenantId) { $connect.TenantId = $Config.TenantId }
-    Connect-MgGraph @connect | Out-Null
+    try { Connect-MgGraph @connect | Out-Null }
+    catch {
+        throw ("サインインに失敗しました: {0} 「管理者の承認が必要」の画面で止まった場合は、アプリへの管理者の同意がありません（docs/permissions.md の「管理者が同意する方法」を参照）。" -f $_.Exception.Message)
+    }
     $context = Get-MgContext
     if ($Config.TenantId -and $context.TenantId -ne $Config.TenantId) {
         throw '接続したテナントが、config.json の tenantId と一致しません。'
