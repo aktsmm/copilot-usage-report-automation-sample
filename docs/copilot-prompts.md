@@ -1,0 +1,80 @@
+# GitHub Copilot への頼み方の例
+
+当日の流れに沿った、頼み方の例です。**そのまま使う必要はなく、言い換えて構いません。** 環境（ファイルの場所、サイトの URL、所属の一覧の形式）に合わせて、置き換えてください。GitHub Copilot のチャットは、VS Code でこのフォルダーを開いて使います。ターミナルでコマンドを実行できる機能（エージェント）があると、実行まで任せられます。
+
+Copilot のチャットに読み込ませる情報（UPN、表示名、所属の一覧など）の範囲は、組織の方針に合わせて決めてください。
+
+出力は毎回変わることがあります。数値や件数は、スクリプトの出力で確認してください。
+
+## 0. 最短確認
+
+> README の「手順 0」のコマンドを、私のアカウントで実行して。最後の行の結果の意味と、次にやることを教えて。
+
+- 期待する結果: 状態コード 200。
+- うまくいかないとき: 「管理者の承認が必要」は管理者の同意、403 は実行者のロール、サインインが止まるときは条件付きアクセスが原因の可能性があります（[docs/permissions.md](permissions.md)）。
+
+## 1. 全体の理解
+
+> README と docs を読んで、このリポジトリの処理の流れと、実行する前に確認することを、5 行で説明して。
+
+## 2. 設定
+
+> config.sample.json から config.json を作って。siteUrl は `https://<テナント>.sharepoint.com/sites/<サイト>`、uploadScopes は `["Sites.Selected"]` のまま。tenantId は空のままにして。
+
+- 期待する結果: `config.json` ができる（リポジトリの管理対象外）。
+- うまくいかないとき: `uploadScopes` の違いは、[docs/permissions.md](permissions.md) の「配置用のスコープ」を参照してください。
+
+## 3. 所属の一覧
+
+> 手元の `<ファイルの形式や場所>` から、`UserPrincipalName` と `Department` の 2 列の `data/dept-master.csv` を作って。形式が整っていない部分は、直す方針を教えて。
+
+- 期待する結果: 2 列の CSV。整った形でなくても、サンプルの `data/dept-master.sample.csv` と同じ列名にします。
+
+## 4. 取得
+
+> `Get-CopilotReport.ps1` を、まず -Apply なしで実行して、結果を説明して。問題がなければ -Apply で取得して、列の数（20）と行の数を確認して。
+
+- 期待する結果: `output/copilot-usage-user-detail-d28.csv` ができる。
+- うまくいかないとき: 403 や「管理者の承認が必要」は、[README のトラブルシュート](../README.md#トラブルシュート)を参照してください。
+
+## 5. 部門別出力
+
+> `Publish-DepartmentReports.ps1` を、-Apply -PrepareOnly で実行して。公開用と隔離の件数と、隔離の理由ごとの件数を教えて。
+
+- 期待する結果: `output/department-reports` に部門別の CSV、`output/quarantine` に隔離 CSV。入力の件数＝公開用＋隔離。
+- 注意: 隔離 CSV には、元の個人情報が含まれます。共有やアップロードはしないでください。
+
+## 6. 配置
+
+> `Publish-DepartmentReports.ps1` を、まず -Apply なしで実行して、結果を見せて。私が OK と言ったら、-Apply で SharePoint に配置して、読み戻しの結果を教えて。
+
+- 期待する結果: 部門ごとのフォルダーに、固定のファイル名で配置される。再実行しても、ファイルの数は増えず、上書きになる。
+
+## 7. サマリー
+
+> `New-DepartmentSummary.ps1` を実行して、`output/summary` の最新のファイルを読んで、次の形で所見を作って。
+> - 利用部門の上位 3 と、その特徴（1 人あたりのプロンプト数、利用のあった人数の割合）を、各 1〜2 文で
+> - 前回から急に伸びた部門があれば、その部門と考えられる理由の候補（推測と分かるように）
+> - 数値は表のとおりに書き、表にない数値は書かないこと
+
+## 8. ライセンス数の取得（任意）
+
+> Microsoft Graph の `subscribedSkus` から、Microsoft 365 Copilot を含むライセンスの、購入数、割り当て済み、未割り当てを取得するスクリプトを、`scripts/` に追加して。サインインは `Common.psm1` の `Connect-ReportGraph` を使い、スコープは `LicenseAssignment.Read.All` だけにして。結果を表で表示して。
+
+- 期待する結果: 管理センター（課金情報 > ライセンス）の「割り当て済み」「利用可能」と同じ数。
+- 注意: 複数の Copilot ライセンスがある環境では、SKU ごとの数を確認してください。
+- 参考: [subscribedSkus を一覧表示する](https://learn.microsoft.com/ja-jp/graph/api/subscribedsku-list)
+
+## 9. 環境への合わせ込み
+
+> 部門別の CSV のファイル名を `<形式>` に変えて。Pester のテストも直して、実行して。
+
+> 部門名の表記ゆれ（`<例>`）を、同じ部門として扱うように、所属の一覧の読み込みを直して。
+
+- 変更したら、`Invoke-Pester ./tests` を実行して、通ることを確認します。
+
+## 10. 困ったとき
+
+> `<エラーメッセージ>` が出た。README のトラブルシュートと docs/permissions.md を見て、原因の切り分けを、1 つずつ確認して。
+
+> 取得が HTTP 502 で失敗した。再試行の動きを説明して、-Verbose で、再試行の様子を見せて。

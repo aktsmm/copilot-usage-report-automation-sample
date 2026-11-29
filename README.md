@@ -21,6 +21,36 @@ Microsoft 365 Copilot の利用状況レポートを、Microsoft Graph から取
 - テスト用に、Pester 5.5 以上
 - 権限: 管理者の同意と、実行者のロールが必要です。[docs/permissions.md](docs/permissions.md) を参照してください。
 
+## 当日の進め方
+
+1. 手順 0（最短確認）で、取得できることを確かめます。
+2. 「実際の環境で使う」の手順 1〜6 を、順に進めます。
+3. GitHub Copilot への頼み方の例は、[docs/copilot-prompts.md](docs/copilot-prompts.md) にあります。そのまま使う必要はなく、言い換えて構いません。ライセンス数の取得（任意）の例も含みます。
+
+Copilot のチャットに読み込ませる情報（UPN、表示名、所属の一覧など）の範囲は、組織の方針に合わせて決めてください。
+
+## 手順 0: 最短確認（実行者本人のアカウントで）
+
+実際にレポートを取得する方の PowerShell 7 で、次を実行します。最後の行が `200` なら、管理者の同意、実行者のロール、サインインの制限は足りています。管理者のアカウントでは、確認になりません。
+
+```powershell
+Connect-MgGraph -Scopes "Reports.Read.All"
+$base = "https://graph.microsoft.com/v1.0/copilot/reports"
+$uri = "$base/getMicrosoft365CopilotUsageUserDetail(period='D28')"
+$r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage
+[int]$r.StatusCode
+```
+
+| 結果 | 意味 |
+| --- | --- |
+| 200 | 問題なし。匿名化の設定、配置先の書き込み、所属の一覧は、別に確認します |
+| 「管理者の承認が必要」 | アプリへの管理者の同意がありません |
+| 403 | 実行者に、レポートを読めるロールがありません |
+| サインインが止まる | 条件付きアクセスなどの制限の可能性があります |
+| 502 | 一時的な失敗です。数秒おいて、もう一度実行します |
+
+詳細は、[docs/permissions.md](docs/permissions.md) を参照してください。
+
 ## まず試す（サインインなし・架空のデータ）
 
 サインインも Graph の呼び出しもせず、同梱の架空のデータで、工程 2 と 4 を試せます。
