@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="canvas-token" content="__TOKEN__">
+  <title>Copilot レポート Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Copilot 利用状況レポート Studio</h1>
+    <p class="muted">取得（または input の CSV の取り込み）から、部門別出力、公開前の検査、配置、サマリー作成までを、ボタンで実行します。個人名・メールアドレスは、画面に出ません。</p>
+    <div id="badges" class="badges"></div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. 入力と現在のモード</h2>
+      <dl id="inputInfo" class="facts"></dl>
+    </section>
+
+    <section>
+      <h2>2. おまかせ一括実行</h2>
+      <p class="muted">まず「確認だけ（dry-run）」で、件数と検査の結果を見ます。問題がなければ「本実行」で、部門別出力・配置・サマリー作成まで行います。</p>
+      <div class="buttons">
+        <button id="dryRunButton" type="button">確認だけ（dry-run）</button>
+        <button id="applyButton" type="button" class="primary">本実行</button>
+      </div>
+      <ol id="steps" class="steps">
+        <li data-step="1"><span class="mark">・</span> Step 1　取得（Graph）または input の CSV の取り込み</li>
+        <li data-step="2"><span class="mark">・</span> Step 2　部門別出力・隔離・公開前の検査</li>
+        <li data-step="3"><span class="mark">・</span> Step 3　配置（SharePoint または同期フォルダー）</li>
+        <li data-step="4"><span class="mark">・</span> Step 4　サマリーの作成</li>
+      </ol>
+      <p id="runMessage" class="message" role="status"></p>
+    </section>
+
+    <section>
+      <h2>3. 実行結果</h2>
+      <div id="resultBody"><p class="muted">まだ実行していません。</p></div>
+    </section>
+
+    <section>
+      <h2>4. 設定と権限チェック</h2>
+      <form id="configForm" class="form" autocomplete="off">
+        <label>取得元（sourceMode）
+          <select name="sourceMode">
+            <option value="auto">auto（input に CSV があれば手動 CSV、なければ Graph）</option>
+            <option value="graph">graph（Graph で取得）</option>
+            <option value="localCsv">localCsv（input の CSV）</option>
+          </select>
+        </label>
+        <label>配置先（publishMode）
+          <select name="publishMode">
+            <option value="auto">auto（同期フォルダー → SharePoint → 配置しない、の順）</option>
+            <option value="graph">graph（Graph で SharePoint へ）</option>
+            <option value="localFolder">localFolder（PC の同期フォルダーへ）</option>
+            <option value="prepareOnly">prepareOnly（配置しない）</option>
+          </select>
+        </label>
+        <label>配置先サイトの URL（siteUrl）
+          <input name="siteUrl" type="text" maxlength="300" placeholder="https://contoso.sharepoint.com/sites/report-destination">
+        </label>
+        <label>同期フォルダー（localPublishDirectory）
+          <input name="localPublishDirectory" type="text" maxlength="260" placeholder="OneDrive や SharePoint の同期フォルダーのパス">
+        </label>
+        <label>順位に含める最小の利用者数（minUsers）
+          <input name="minUsers" type="number" min="1" max="1000" step="1">
+        </label>
+        <div class="buttons">
+          <button id="saveButton" type="submit">設定を保存</button>
+          <button id="checkLocalButton" type="button">この PC の状態を確認</button>
+          <button id="checkGraphButton" type="button">権限チェック（確認①②）</button>
+        </div>
+      </form>
+      <p class="muted">権限チェックでは、ブラウザーのサインインが必要です。確認①は Reports.Read.All（レポートの取得）、確認②は Files.ReadWrite.All（ファイルの配置）です。</p>
+      <p id="configMessage" class="message" role="status"></p>
+      <ul id="checks" class="checks"></ul>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,212 @@
+"use strict";
+// 画面の描画は、すべて textContent で行う（HTML として解釈しない）。
+const token = document.querySelector('meta[name="canvas-token"]').content;
+const $ = (id) => document.getElementById(id);
+const PLAN_TEXT = {
+  A: "プラン A: Graph で取得し、Graph で SharePoint へ配置",
+  B: "プラン B: 手動 CSV（input）を使い、Graph で SharePoint へ配置",
+  C: "プラン C: Graph で取得し、PC の同期フォルダーへ配置",
+  D: "プラン D: 手動 CSV（input）を使い、PC の同期フォルダーへ配置（Graph は使わない）",
+  PrepareOnly: "配置しない（ローカルに出力だけ）",
+};
+const STEP_MARK = { start: "…", done: "✓", skipped: "－", failed: "✗" };
+let latest = null;
+let polling = null;
+let applyArmedUntil = 0;
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  if (props) for (const [key, value] of Object.entries(props)) { if (key === "class") node.className = value; else node[key] = value; }
+  for (const child of children) node.append(child);
+  return node;
+}
+
+async function api(path, body) {
+  const options = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json", "X-Canvas-Token": token }, body: JSON.stringify(body) };
+  const response = await fetch(path, options);
+  const json = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(json.error || `HTTP ${response.status}`);
+  return json;
+}
+
+function setMessage(id, text, kind) {
+  const node = $(id);
+  node.textContent = text || "";
+  node.className = "message" + (kind ? " " + kind : "");
+}
+
+const fmt = (n) => Number(n || 0).toLocaleString("ja-JP");
+
+function renderBadges(status) {
+  const badges = $("badges");
+  badges.replaceChildren();
+  badges.append(el("span", { class: "badge plan", textContent: PLAN_TEXT[status.resolved.plan] || status.resolved.plan }));
+  badges.append(el("span", { class: "badge", textContent: `取得元: ${status.resolved.source}` }));
+  badges.append(el("span", { class: "badge", textContent: `配置先: ${status.resolved.publish}` }));
+}
+
+function renderInput(status) {
+  const list = $("inputInfo");
+  list.replaceChildren();
+  const add = (label, value) => { list.append(el("dt", { textContent: label }), el("dd", { textContent: value })); };
+  if (status.input) {
+    add("input の CSV", `${status.input.name}（${status.input.count} 件中の最新）`);
+    add("行数（目安）", `${fmt(status.input.rows)} 行`);
+    add("更新日時", new Date(status.input.modifiedAt).toLocaleString("ja-JP"));
+    add("サイズ", `${fmt(status.input.sizeKb)} KB`);
+  } else {
+    add("input の CSV", "なし（管理センターの CSV を ./input に入れると、手動 CSV のプランが使えます）");
+  }
+  add("config.json", status.configExists ? "あり" : "なし（設定を保存すると、config.sample.json から作ります）");
+  add("推奨・現在のプラン", PLAN_TEXT[status.resolved.plan] || status.resolved.plan);
+  if (status.latestCheck) add("直近の権限チェック", `${status.latestCheck.checkedAt}（推奨: ${status.latestCheck.recommendedPlan}）`);
+}
+
+function renderSteps(status) {
+  const steps = status.job && status.job.kind === "pipeline" && status.job.state === "running" ? status.job.steps : [];
+  const finished = status.latestRun && !(status.job && status.job.state === "running") ? status.latestRun.steps : [];
+  const source = steps.length ? steps : finished;
+  for (const li of $("steps").querySelectorAll("li")) {
+    const entry = source.find((s) => String(s.step) === li.dataset.step);
+    const state = entry ? entry.status : "";
+    li.className = state === "start" ? "running" : state;
+    li.querySelector(".mark").textContent = STEP_MARK[state] || "・";
+  }
+  if (status.latestRun && status.latestRun.state === "Failed" && !(status.job && status.job.state === "running")) {
+    const n = /(\d)/.exec(status.latestRun.failedStep);
+    if (n) { const li = $("steps").querySelector(`li[data-step="${n[1]}"]`); if (li) { li.className = "failed"; li.querySelector(".mark").textContent = STEP_MARK.failed; } }
+  }
+}
+
+function renderMarkdown(text, container) {
+  const root = el("div", { class: "md" });
+  let table = null;
+  for (const line of text.split(/\r?\n/)) {
+    if (line.startsWith("|")) {
+      const cells = line.split("|").slice(1, -1).map((c) => c.trim());
+      if (cells.every((c) => /^-+$/.test(c))) continue;
+      if (!table) { table = el("table"); root.append(table); }
+      const row = el("tr");
+      for (const cell of cells) row.append(el(table.rows.length === 0 ? "th" : "td", { textContent: cell }));
+      table.append(row);
+      continue;
+    }
+    table = null;
+    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (heading) root.append(el(heading[1].length === 1 ? "h3" : "h4", { textContent: heading[2] }));
+    else if (line.trim()) root.append(el("p", { textContent: line }));
+  }
+  container.append(root);
+}
+
+function renderResult(status) {
+  const body = $("resultBody");
+  body.replaceChildren();
+  const run = status.latestRun;
+  if (!run) { body.append(el("p", { class: "muted", textContent: "まだ実行していません。" })); return; }
+  const kind = run.apply ? "本実行" : "dry-run（確認だけ）";
+  body.append(el("p", { textContent: `${kind}: ${run.state}（${run.startedAt}、${run.durationSeconds} 秒、プラン ${run.plan}）` }));
+  if (run.state === "Failed") {
+    body.append(el("p", { class: "message error", textContent: `${run.failedStep} で止まりました: ${run.errorMessage}` }));
+    return;
+  }
+  const check = run.countsMatch ? "✓ 一致" : "✗ 不一致（公開を止めてください）";
+  body.append(el("p", { class: "message " + (run.countsMatch ? "ok" : "error"), textContent: `総件数 ${fmt(run.inputRows)} = 公開 ${fmt(run.publicRows)} + 隔離 ${fmt(run.quarantineCount)}　${check}` }));
+  if (run.quarantineCount > 0) body.append(el("p", { class: "muted", textContent: "隔離した行（所属の一覧にない、部門が空、UPN の重複など）は、公開されません。隔離 CSV は、output/quarantine に残ります（個人情報を含むため、共有しないでください）。" }));
+
+  if (run.top.length) {
+    body.append(el("h3", { textContent: "利用上位 3 部門" }));
+    const cards = el("div", { class: "cards" });
+    run.top.forEach((t, i) => cards.append(el("div", { class: "card" }, el("span", { textContent: `第 ${i + 1} 位` }), el("b", { textContent: t.department }), el("span", { textContent: `プロンプト ${fmt(t.totalPrompts)}（利用者 ${fmt(t.users)} 人、1 人あたり ${t.promptsPerUser}）` }))));
+    body.append(cards);
+  }
+  body.append(el("h3", { textContent: "急伸部門（前回比）" }));
+  if (run.surge.length) {
+    const cards = el("div", { class: "cards" });
+    for (const s of run.surge) cards.append(el("div", { class: "card" }, el("b", { textContent: s.department }), el("span", { textContent: `${fmt(s.previous)} → ${fmt(s.current)}（+${Math.round(s.growthRate * 1000) / 10}%）` })));
+    body.append(cards);
+  } else body.append(el("p", { class: "muted", textContent: "該当なし、または前回の集計がないため比較できません。" }));
+
+  if (run.departments.length) {
+    body.append(el("h3", { textContent: "部門別の件数" }));
+    const table = el("table");
+    table.append(el("tr", null, el("th", { textContent: "部門" }), el("th", { textContent: "公開した行数" }), el("th", { textContent: "配置" })));
+    for (const d of run.departments) {
+      const upload = run.uploads.find((u) => u.department === d.department);
+      table.append(el("tr", null, el("td", { textContent: d.department }), el("td", { class: "n", textContent: fmt(d.rows) }), el("td", { textContent: upload ? `${upload.status}${upload.replaced ? "（上書き）" : "（新規）"}` : "－" })));
+    }
+    body.append(table);
+  }
+  if (run.summaryHtml) body.append(el("p", { class: "muted", textContent: `サーバー不要のサマリー（HTML）: output/summary/${run.summaryHtml}（ダブルクリックで開けます）` }));
+  if (status.summaryMarkdown) { body.append(el("h3", { textContent: "サマリー（Markdown）" })); renderMarkdown(status.summaryMarkdown, body); }
+}
+
+function renderChecks(status) {
+  const list = $("checks");
+  list.replaceChildren();
+  const check = status.latestCheck;
+  if (!check) return;
+  for (const c of check.checks) list.append(el("li", null, el("span", { class: "status " + c.status, textContent: c.status }), el("b", { textContent: c.name + "　" }), el("span", { textContent: c.detail })));
+}
+
+function fillForm(status) {
+  const form = $("configForm");
+  if (form.dataset.dirty === "1") return;
+  for (const [key, value] of Object.entries(status.config)) { if (form.elements[key]) form.elements[key].value = value; }
+}
+
+function render(status) {
+  latest = status;
+  const running = !!(status.job && status.job.state === "running");
+  renderBadges(status);
+  renderInput(status);
+  renderSteps(status);
+  renderResult(status);
+  renderChecks(status);
+  fillForm(status);
+  for (const id of ["dryRunButton", "applyButton", "saveButton", "checkLocalButton", "checkGraphButton"]) $(id).disabled = running;
+  if (running) setMessage("runMessage", status.job.kind === "pipeline" ? "実行中です…（Graph を使う場合は、ブラウザーのサインインが開くことがあります）" : "診断中です…（サインインが必要な場合があります）");
+  else if (status.job && status.job.state === "failed") setMessage("runMessage", status.job.message || "失敗しました。", "error");
+  else if (status.job && status.job.state === "done") setMessage("runMessage", "完了しました。", "ok");
+  if (running && !polling) polling = setInterval(refresh, 1500);
+  if (!running && polling) { clearInterval(polling); polling = null; }
+}
+
+async function refresh() {
+  try { render(await api("/api/status")); } catch (error) { setMessage("runMessage", error.message, "error"); }
+}
+
+async function start(path, body) {
+  try { setMessage("runMessage", ""); render(await api(path, body)); } catch (error) { setMessage("runMessage", error.message, "error"); }
+}
+
+$("dryRunButton").addEventListener("click", () => start("/api/run", { dryRun: true }));
+$("applyButton").addEventListener("click", () => {
+  const button = $("applyButton");
+  if (Date.now() > applyArmedUntil) {
+    applyArmedUntil = Date.now() + 6000;
+    button.textContent = "もう一度押すと、本実行します";
+    button.classList.add("confirm");
+    setTimeout(() => { if (Date.now() >= applyArmedUntil) { button.textContent = "本実行"; button.classList.remove("confirm"); } }, 6100);
+    return;
+  }
+  applyArmedUntil = 0;
+  button.textContent = "本実行";
+  button.classList.remove("confirm");
+  start("/api/run", { dryRun: false });
+});
+$("checkLocalButton").addEventListener("click", () => start("/api/check", { checkGraph: false }));
+$("checkGraphButton").addEventListener("click", () => start("/api/check", { checkGraph: true }));
+$("configForm").addEventListener("input", () => { $("configForm").dataset.dirty = "1"; });
+$("configForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = $("configForm").elements;
+  const minUsers = Number(f.minUsers.value);
+  try {
+    render(await api("/api/config", { sourceMode: f.sourceMode.value, publishMode: f.publishMode.value, siteUrl: f.siteUrl.value.trim(), localPublishDirectory: f.localPublishDirectory.value.trim(), minUsers }));
+    $("configForm").dataset.dirty = "0";
+    setMessage("configMessage", "設定を保存しました。", "ok");
+  } catch (error) { setMessage("configMessage", error.message, "error"); }
+});
+
+refresh();

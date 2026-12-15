@@ -13,13 +13,22 @@ Copilot のチャットに読み込ませる情報（UPN、表示名、所属の
 - 期待する結果: 状態コード 200。
 - うまくいかないとき: 「管理者の承認が必要」は管理者の同意、403 は実行者のロール、サインインが止まるときは条件付きアクセスが原因の可能性があります（[docs/permissions.md](permissions.md)）。
 
+## 0.5 診断と一気通貫
+
+> `Test-ReportEnvironment.ps1` を実行して、結果を説明して。`-CheckGraph` を付けるときは、先に、ブラウザーのサインインが開くことを教えて。使えるプラン（A〜D）と、次にやることを教えて。
+
+> `Invoke-ReportPipeline.ps1` を、まず -Apply なしで実行して、件数と部門別の内訳を教えて。私が OK と言ったら、-Apply で本実行して、`output/summary` の最新のサマリーを読んで、所見を作って。
+
+- 期待する結果: `output/summary/latest-run.json`（個人情報を含まない実行結果）と、サマリーの Markdown・HTML。総件数＝公開＋隔離。
+- 「新しい CSV 入れたよ」と頼むだけでも、`.github/copilot-instructions.md` に従って、同じ処理を実行します。個人の行（UPN・氏名）は、チャットに出しません。
+
 ## 1. 全体の理解
 
 > README と docs を読んで、このリポジトリの処理の流れと、実行する前に確認することを、5 行で説明して。
 
 ## 2. 設定
 
-> config.sample.json から config.json を作って。siteUrl は `https://<テナント>.sharepoint.com/sites/<サイト>`、uploadScopes は `["Sites.Selected"]` のまま。tenantId は空のままにして。
+> config.sample.json から config.json を作って。siteUrl は `https://<テナント>.sharepoint.com/sites/<サイト>`、uploadScopes は `["Files.ReadWrite.All"]` のまま。tenantId は空のままにして。同期フォルダーに配置する場合は、siteUrl は空にして、localPublishDirectory に `<同期フォルダーのパス>` を設定して。
 
 - 期待する結果: `config.json` ができる（リポジトリの管理対象外）。
 - うまくいかないとき: `uploadScopes` の違いは、[docs/permissions.md](permissions.md) の「配置用のスコープ」を参照してください。

@@ -4,8 +4,11 @@
 所属の一覧と突合して部門別の公開用 CSV を作り、検査のうえ SharePoint へ配置する。
 .DESCRIPTION
 -Apply なし: 読み取りだけで検査する（ファイルの作成、サインイン、配置はしない）。
--Apply -PrepareOnly: ローカルに、部門別 CSV と隔離 CSV を作り、検査する（サインインしない）。
--Apply: 上に加えて、実行者本人のサインインで SharePoint に配置し、内容を読み戻して確認する。
+-Apply -PrepareOnly（または publishMode が prepareOnly）: ローカルに、部門別 CSV と隔離 CSV を作り、検査する（サインインしない）。
+-Apply（publishMode が graph）: 上に加えて、実行者本人のサインインで SharePoint に配置し、内容を読み戻して確認する。
+-Apply（publishMode が localFolder）: 上に加えて、localPublishDirectory（OneDrive・SharePoint の同期フォルダーなど）の部門フォルダーへ配置する。Graph には接続しない。
+入力は、sourceMode が localCsv（または、入力フォルダーに CSV がある auto）なら、管理センターの CSV（余分な列があってもよい）。graph なら、Get-CopilotReport.ps1 の出力。
+所属の一覧は、部門名の表記（大文字小文字）をそのまま出力に使う。突合だけ、大文字小文字を区別しない。
 公開用 CSV は、表示名と UPN の列を外し、部門と匿名 ID（SHA-256 と固定の塩による仮名化）を加える。再識別を完全に防ぐものではない。
 隔離 CSV には、元の個人情報が含まれる。output/quarantine を、共有・アップロードしないこと。
 共有の設定は変更しない。
@@ -26,29 +29,34 @@ param(
     [switch]$PrepareOnly,
     [string]$InputPath,
     [string]$MasterPath,
-    [string]$ConfigPath
+    [string]$ConfigPath,
+    [ValidateSet('auto', 'graph', 'localCsv')][string]$SourceMode,
+    [ValidateSet('auto', 'graph', 'localFolder', 'prepareOnly')][string]$PublishMode,
+    [switch]$DisconnectFirst
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'Common.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 
 $FileName = 'copilot-usage-user-detail-d28.csv'
 
 if ($PrepareOnly -and -not $Apply) { throw '-PrepareOnly は、-Apply と一緒に指定してください。' }
 $config = Get-ReportConfig -Path $ConfigPath
-if ([string]::IsNullOrWhiteSpace($InputPath)) { $InputPath = Join-Path $config.DataDirectory $FileName }
+$sourceInfo = Resolve-SourceMode -Config $config -Override $SourceMode -InputCsvPath $InputPath
+$InputPath = $sourceInfo.InputPath
+if ($SourceMode -and $SourceMode -ne 'auto') { $sourceInfo.Mode = $SourceMode }
+$resolvedPublishMode = if ($PrepareOnly) { 'prepareOnly' } else { Resolve-PublishMode -Config $config -Override $PublishMode }
 if ([string]::IsNullOrWhiteSpace($MasterPath)) { $MasterPath = $config.MasterPath }
 foreach ($path in @($InputPath, $MasterPath)) {
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "入力ファイルがありません: $path" }
 }
 $columns = Get-ExportColumns
 $sourceHeaders = @($columns.name)
-$publicHeaders = @($sourceHeaders | Where-Object { $_ -cnotin @('Display Name', 'User Principal Name') }) + @('Department', 'Anonymous ID')
-$source = @(Read-ReportCsv $InputPath $sourceHeaders)
-$master = @(Read-ReportCsv $MasterPath @('UserPrincipalName', 'Department'))
-if ($source.Count -eq 0 -or $master.Count -eq 0) { throw '取得したレポートと所属の一覧は、空にできません。' }
-if (@($source | Where-Object { $_.'Report Period' -ne '28' }).Count -gt 0) { throw '期間が 28 日以外のデータが含まれています。' }
+$publicHeaders = Get-PublicHeaders -Columns $columns
+$source = Import-ReportSourceTable -Path $InputPath -Columns $columns
+$master = Read-DepartmentMaster -Path $MasterPath
+if ($source.Rows.Count -eq 0 -or $master.Count -eq 0) { throw '取得したレポートと所属の一覧は、空にできません。' }
 
 $publicDirectory = Join-Path $config.DataDirectory 'department-reports'
 $privateDirectory = Join-Path $config.DataDirectory 'quarantine'
@@ -56,7 +64,10 @@ $saltPath = Join-Path $privateDirectory 'anonymous-id-salt.bin'
 $summaryPath = Join-Path $privateDirectory 'department-publish-result.json'
 $lock = $null
 $phase = 'Preparation'
-$summary = [ordered]@{ State = 'Preparing'; InputRows = $source.Count; QuarantineCount = 0; Departments = @(); Uploads = @() }
+$summary = [ordered]@{
+    State = 'Preparing'; SourceMode = $sourceInfo.Mode; PublishMode = $resolvedPublishMode
+    InputRows = $source.Rows.Count; PublicRows = 0; QuarantineCount = 0; Departments = @(); Uploads = @()
+}
 
 function Invoke-PublishGraph {
     param([string]$Path, [string]$Method = 'GET', $Body, [string]$InputFilePath, [string]$ContentType, [int[]]$Expected = @(200))
@@ -106,12 +117,13 @@ try {
     }
     if ($saltBytes.Length -ne 32) { throw '保存されている塩の長さが正しくありません。' }
     $salt = [Convert]::ToBase64String($saltBytes)
-    $plan = Get-DepartmentPlan $source $master $publicHeaders $salt
+    $plan = Get-DepartmentPlanTable -Source $source -MasterUpn $master.Upn -MasterDepartment $master.Department -PublicHeaders $publicHeaders -Salt $salt
     $summary.QuarantineCount = $plan.Quarantine.Count
+    $validDepartments = [Collections.Generic.HashSet[string]]::new([string[]]@($master.Department | Where-Object { $_ -ne '' }), [StringComparer]::OrdinalIgnoreCase)
     if ($Apply) {
         $quarantineHeaders = $sourceHeaders + @('QuarantineReason')
         Write-VerifiedCsv -Path (Join-Path $privateDirectory 'copilot-usage-user-detail-d28-quarantine.csv') `
-            -Bytes (Get-CsvBytes @($plan.Quarantine.ToArray()) $quarantineHeaders) -Headers $quarantineHeaders `
+            -Bytes (ConvertTo-Utf8BomBytes -Text (New-CsvText -Headers $quarantineHeaders -Lines $plan.Quarantine)) -Headers $quarantineHeaders `
             -ExpectedRows $plan.Quarantine.Count -Overwrite
     }
     $files = [Collections.Generic.List[object]]::new()
@@ -121,11 +133,12 @@ try {
             $department -match '^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)' -or $department.Length -gt 120) {
             throw '部門名がフォルダー名として安全ではありません。公開を停止します。'
         }
-        $rows = @($plan.Departments[$department].ToArray())
-        $bytes = Get-CsvBytes $rows $publicHeaders
-        Assert-PublicReport $rows $publicHeaders $plan.Identifiers ([Text.Encoding]::UTF8.GetString($bytes))
+        $lines = $plan.Departments[$department]
+        $text = New-CsvText -Headers $publicHeaders -Lines $lines
+        Assert-PublicCsvText -Text $text -Headers $publicHeaders -ExpectedRows $lines.Count -Identifiers $plan.Identifiers -ValidDepartments $validDepartments
+        $bytes = ConvertTo-Utf8BomBytes -Text $text
         $files.Add([pscustomobject]@{
-            Department = $department; Rows = $rows.Count; Bytes = $bytes
+            Department = $department; Rows = $lines.Count; Bytes = $bytes
             Path = Join-Path (Join-Path $publicDirectory $department) $FileName
             Hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
         })
@@ -133,18 +146,43 @@ try {
     $summary.Departments = @($files | Select-Object Department, Rows)
     $publicCount = 0
     foreach ($file in $files) { $publicCount += $file.Rows }
-    if ($publicCount + $plan.Quarantine.Count -ne $source.Count) { throw '入力、公開用、隔離の件数が一致しません。' }
+    $summary.PublicRows = $publicCount
+    if ($publicCount + $plan.Quarantine.Count -ne $source.Rows.Count) { throw '入力、公開用、隔離の件数が一致しません。' }
     if (-not $Apply) {
-        [pscustomobject]@{ State = 'ValidatedDryRun'; InputRows = $source.Count; QuarantineCount = $plan.Quarantine.Count; Departments = $summary.Departments }
+        [pscustomobject]@{ State = 'ValidatedDryRun'; SourceMode = $sourceInfo.Mode; PublishMode = $resolvedPublishMode; InputRows = $source.Rows.Count
+            PublicRows = $publicCount; QuarantineCount = $plan.Quarantine.Count; Departments = $summary.Departments }
         return
     }
     foreach ($file in $files) {
         $directory = Split-Path -Parent $file.Path
         if (-not (Test-Path -LiteralPath $directory)) { [void](New-Item -ItemType Directory -Path $directory) }
-        Write-VerifiedCsv -Path $file.Path -Bytes $file.Bytes -Headers $publicHeaders -ExpectedRows $file.Rows -Identifiers $plan.Identifiers -Overwrite
+        Write-VerifiedCsv -Path $file.Path -Bytes $file.Bytes -Headers $publicHeaders -ExpectedRows $file.Rows -Overwrite
     }
     $summary.State = 'Prepared'
-    if ($PrepareOnly) {
+    if ($resolvedPublishMode -eq 'prepareOnly') {
+        [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+        [pscustomobject]$summary
+        return
+    }
+
+    if ($resolvedPublishMode -eq 'localFolder') {
+        $phase = 'LocalPublish'
+        $target = $config.LocalPublishDirectory
+        if ([string]::IsNullOrWhiteSpace($target)) { throw 'config.json の localPublishDirectory に、同期フォルダーのパスを書いてください。' }
+        if (-not (Test-Path -LiteralPath $target -PathType Container)) { throw "localPublishDirectory が見つかりません: $target。フォルダーを作ってから、再実行してください。" }
+        $resolvedTarget = (Resolve-Path -LiteralPath $target).Path.TrimEnd('\')
+        $blocked = @($privateDirectory, $config.InputDirectory) | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') }
+        foreach ($path in $blocked) {
+            if ($resolvedTarget -ieq $path -or $resolvedTarget.StartsWith($path + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw 'localPublishDirectory に、隔離フォルダーまたは入力フォルダーは指定できません。'
+            }
+        }
+        foreach ($file in $files) {
+            $uploaded = Publish-LocalReportFile -Directory $resolvedTarget -Department $file.Department -FileName $FileName -Bytes $file.Bytes `
+                -Headers $publicHeaders -ExpectedRows $file.Rows -Identifiers $plan.Identifiers -ValidDepartments $validDepartments -ContentAlreadyAsserted
+            $summary.Uploads += [pscustomobject][ordered]@{ Department = $file.Department; Rows = $file.Rows; Status = $uploaded.Status; ItemId = ''; Replaced = $uploaded.Replaced }
+        }
+        $summary.State = 'Published'
         [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
         [pscustomobject]$summary
         return
@@ -154,7 +192,7 @@ try {
     if ([string]::IsNullOrWhiteSpace($config.SiteUrl) -or $config.SiteUrl -match 'contoso\.sharepoint\.com') {
         throw 'config.json の siteUrl に、配置先のサイトの URL を書いてください。'
     }
-    [void](Connect-ReportGraph -Config $config -Scopes $config.UploadScopes)
+    [void](Connect-ReportGraph -Config $config -Scopes $config.UploadScopes -DisconnectFirst:$DisconnectFirst)
 
     $phase = 'SitePreflight'
     $siteUri = [uri]$config.SiteUrl

@@ -1,25 +1,50 @@
 # Copilot 利用状況レポートの自動化（サンプル）
 
-Microsoft 365 Copilot の利用状況レポートを、Microsoft Graph から取得し、所属を付けて部門別の CSV にして、SharePoint に配置するサンプルです。PowerShell で、実行者本人のサインインで動きます。GitHub Copilot に指示して、自分の環境に合わせて直すことを想定しています。
+Microsoft 365 Copilot の利用状況レポートを、Microsoft Graph から取得（または管理センターの CSV を取り込み）、所属を付けて部門別の CSV にして、SharePoint（または PC の同期フォルダー）に配置するサンプルです。PowerShell で、実行者本人のサインインで動きます。GitHub Copilot に指示して、自分の環境に合わせて直すことを想定しています。
 
 ```
-1 取得  →  2 所属付加・部門別出力  →  3 配置（SharePoint）  →  4 サマリー（上位 3・急に伸びた部門）
+1 取得 または CSV の取り込み  →  2 所属付加・部門別出力  →  3 配置  →  4 サマリー（上位 3・急に伸びた部門）
 ```
 
 | 工程 | スクリプト | 内容 |
 | --- | --- | --- |
+| 全体 | `scripts/Invoke-ReportPipeline.ps1` | 工程 1〜4 を、1 コマンドで実行する（既定は dry-run、`-Apply` で本実行）。個人情報を含まない実行結果を `output/summary/latest-run.json` に残す |
+| 診断 | `scripts/Test-ReportEnvironment.ps1` | 実行環境と権限（確認①②）を診断し、使えるプラン（A〜D）を示す |
 | 1 | `scripts/Get-CopilotReport.ps1` | 直近 28 日のレポート（Graph v1.0）を取得し、現行の管理センターの CSV と同じ 20 列・列順で保存する |
-| 2・3 | `scripts/Publish-DepartmentReports.ps1` | 所属の一覧（UPN と部門）と突合し、部門別の公開用 CSV と、隔離 CSV を作る。公開前の検査を通ったものだけを、SharePoint に配置する |
-| 4 | `scripts/New-DepartmentSummary.ps1` | 部門別の CSV から、利用部門の上位 3 と、前回から急に伸びた部門の、簡易なサマリーを作る |
+| 2・3 | `scripts/Publish-DepartmentReports.ps1` | 所属の一覧（UPN と部門）と突合し、部門別の公開用 CSV と、隔離 CSV を作る。公開前の検査を通ったものだけを、配置する |
+| 4 | `scripts/New-DepartmentSummary.ps1` | 部門別の CSV から、利用部門の上位 3 と、前回から急に伸びた部門の、簡易なサマリー（Markdown と、サーバー不要の単一 HTML）を作る |
 
 毎回同じ結果になる処理は、スクリプトが行います。GitHub Copilot には、指示の受付、スクリプトの修正、エラーの調査、サマリーの所見の作成を任せます。
+
+## 3 つの使い方
+
+| # | 使い方 | 内容 |
+| --- | --- | --- |
+| ① | Workspace Canvas でボタンを押す | VS Code で、Canvas に対応した GitHub Copilot（`.github/extensions/m365-copilot-report-studio`）を使い、「キャンバス開いて」と頼む。画面のボタンで、確認（dry-run）、本実行、設定の保存、権限チェックができる。個人名・メールアドレスは、画面に出ない |
+| ② | Copilot のチャットに「新しい CSV 入れたよ」と頼む | `.github/copilot-instructions.md` に従い、Copilot が、`./input/` の最新の CSV を確認し、`Invoke-ReportPipeline.ps1`（まず dry-run、依頼があれば `-Apply`）を実行して、サマリーの所見を日本語で示す。Canvas が使えない環境でも、PowerShell だけで完走する |
+| ③ | PowerShell で `Invoke-ReportPipeline.ps1` を実行する | 下の「実際の環境で使う」を参照 |
+
+Canvas が使えない環境では、②か③で、同じ処理を実行できます（追加のサーバーやツールは、要りません）。サマリーは、`output/summary/latest-summary.html`（スクリプトも外部への通信もない、単一の HTML）を、ダブルクリックで開いて見られます。
+
+## プランの早見表
+
+実行環境の権限に合わせて、取得元と配置先を選びます。`Test-ReportEnvironment.ps1 -CheckGraph` が、確認①（`Reports.Read.All` で取得できるか）と、確認②（`Files.ReadWrite.All` でサインインできるか）から、プランを示します（詳細は、[docs/permissions.md](docs/permissions.md)）。
+
+| プラン | 取得 | 配置 | 使う場面 |
+| --- | --- | --- | --- |
+| A | Graph で自動取得 | Graph で SharePoint へ | 確認①②とも OK |
+| B | `./input/` に入れた、管理センターの CSV | Graph で SharePoint へ | 確認①が NG、②が OK |
+| C | Graph で自動取得 | PC の同期フォルダー（`localPublishDirectory`） | 確認①が OK、②が NG |
+| D | `./input/` に入れた、管理センターの CSV | PC の同期フォルダー | どちらも NG（Graph にも、Microsoft.Graph.Authentication にも依存しない） |
+
+`sourceMode`・`publishMode` が `auto`（既定）なら、input に CSV があれば手動 CSV（なければ Graph）、`localPublishDirectory` があれば同期フォルダー、`siteUrl`（`contoso` 以外）があれば Graph、どれもなければ配置しない、の順で決まります。
 
 ## 前提
 
 - Windows、PowerShell 7.2 以上（匿名 ID の塩の保護に、Windows の DPAPI を使います）
-- Microsoft Graph PowerShell SDK（`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`）
+- Microsoft Graph PowerShell SDK（`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`）。プラン D（Graph を使わない）では不要です。
 - テスト用に、Pester 5.5 以上
-- 権限: 管理者の同意と、実行者のロールが必要です。[docs/permissions.md](docs/permissions.md) を参照してください。
+- 権限: 管理者の同意と、実行者のロールが必要です（プラン A・B・C）。[docs/permissions.md](docs/permissions.md) を参照してください。
 
 ## 当日の進め方
 
@@ -53,20 +78,18 @@ $r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage
 
 ## まず試す（サインインなし・架空のデータ）
 
-サインインも Graph の呼び出しもせず、同梱の架空のデータで、工程 2 と 4 を試せます。
+サインインも Graph の呼び出しもせず、同梱の架空のデータで、工程 2〜4 を試せます（プラン D の動作確認にもなります）。
 
 ```powershell
 Copy-Item config.sample.json config.json
-New-Item -ItemType Directory output | Out-Null
-Copy-Item data/sample-export.csv output/copilot-usage-user-detail-d28.csv
+Copy-Item data/sample-export.csv input/FastCopilotActivityUserDetail_sample.csv
 Copy-Item data/dept-master.sample.csv data/dept-master.csv
 
-.\scripts\Publish-DepartmentReports.ps1                    # 検査だけ（ファイルは作らない）
-.\scripts\Publish-DepartmentReports.ps1 -Apply -PrepareOnly # output/department-reports と output/quarantine を作る
-.\scripts\New-DepartmentSummary.ps1                        # output/summary にサマリーを作る
+.\scripts\Invoke-ReportPipeline.ps1                                   # 検査だけ（dry-run）
+.\scripts\Invoke-ReportPipeline.ps1 -Apply -PublishMode prepareOnly   # 部門別 CSV、隔離 CSV、サマリーを output に作る（配置しない）
 ```
 
-自動テストは、次のとおりです（架空のデータだけを使います）。
+`output/summary/latest-summary.html` を開くと、サマリーを見られます。自動テストは、次のとおりです（架空のデータだけを使います）。
 
 ```powershell
 Invoke-Pester ./tests
@@ -79,54 +102,60 @@ Invoke-Pester ./tests
    | 項目 | 内容 |
    | --- | --- |
    | `tenantId` | テナント ID。省略すると、サインインしたテナントを使う |
+   | `sourceMode` | 取得元。`auto`（既定。input に CSV があれば `localCsv`、なければ `graph`）、`graph`、`localCsv` |
+   | `inputDirectory` | 管理センターの CSV を入れるフォルダー。既定は `./input`（最新の CSV を使う。ファイル名は、そのままでよい） |
+   | `publishMode` | 配置先。`auto`（既定。`localPublishDirectory` があれば `localFolder`、`siteUrl` があれば `graph`、なければ `prepareOnly`）、`graph`、`localFolder`、`prepareOnly` |
    | `siteUrl` | 配置先の SharePoint サイトの URL（例: `https://<テナント>.sharepoint.com/sites/<サイト>`） |
-   | `uploadScopes` | 配置に使うスコープ。既定は `["Sites.Selected"]`（[docs/permissions.md](docs/permissions.md)） |
+   | `localPublishDirectory` | PC の同期フォルダー（OneDrive や SharePoint を同期したフォルダー）のパス。`<部門>\copilot-usage-user-detail-d28.csv` の形で配置する |
+   | `uploadScopes` | Graph での配置に使うスコープ。既定は `["Files.ReadWrite.All"]`（`["Sites.Selected"]` も使える。[docs/permissions.md](docs/permissions.md)） |
+   | `disableWam` | Windows の WAM（既存のサインインの引き継ぎ）を使わず、ブラウザーでサインインする。既定は `true` |
    | `dataDirectory` | 保存先。既定は `./output` |
    | `masterPath` | 所属の一覧。既定は `./data/dept-master.csv` |
    | `minUsers` | 利用者がこの人数に満たない部門は、サマリーの順位と比較から除く。既定は 3 |
 
-2. 所属の一覧 `data/dept-master.csv` を用意します（`data/dept-master.sample.csv` を参考に、列は `UserPrincipalName` と `Department` の 2 つ）。整った形でなくてよく、GitHub Copilot に作らせることもできます。
+2. 所属の一覧 `data/dept-master.csv` を用意します（`data/dept-master.sample.csv` を参考に、列は `UserPrincipalName` と `Department` の 2 つ。`UPN`、`メールアドレス`、`部門`、`所属` などの列名も使えます）。整った形でなくてよく、GitHub Copilot に作らせることもできます。部門名の表記（大文字小文字）は、出力の `Department` 列と部門フォルダー名に、そのまま使います（突合だけ、大文字小文字を区別しません）。
 
-3. レポートを取得します。
-
-   ```powershell
-   .\scripts\Get-CopilotReport.ps1            # 列対応表の確認だけ
-   .\scripts\Get-CopilotReport.ps1 -Apply     # ブラウザーでサインインし、取得して保存
-   ```
-
-   保存先は `output/copilot-usage-user-detail-d28.csv` です。既存のファイルは、`-Force` を付けない限り、上書きしません。
-
-4. 部門別に分けて、ローカルで検査します。
+3. 診断します（任意）。
 
    ```powershell
-   .\scripts\Publish-DepartmentReports.ps1 -Apply -PrepareOnly
+   .\scripts\Test-ReportEnvironment.ps1               # この PC の状態だけ（サインインなし）
+   .\scripts\Test-ReportEnvironment.ps1 -CheckGraph   # 確認①②（ブラウザーのサインインが開く）
    ```
 
-   `output/quarantine` の隔離 CSV で、所属が見つからなかった人などを確認します。
-
-5. SharePoint に配置します。
+4. 一気通貫で実行します。
 
    ```powershell
-   .\scripts\Publish-DepartmentReports.ps1 -Apply
+   .\scripts\Invoke-ReportPipeline.ps1          # dry-run（検査だけ。配置しない）
+   .\scripts\Invoke-ReportPipeline.ps1 -Apply   # 本実行（取得または CSV の取り込み、部門別出力、配置、サマリー）
    ```
 
-   固定のファイル名で、既存のファイルに上書きするので、同じ入力で再実行しても、ファイル数は増えません。配置のあと、内容を読み戻して、一致を確認します。
+   `-SourceMode`、`-PublishMode`、`-InputCsvPath` で、設定を一時的に上書きできます。取得と配置で、別のアカウントを使うときは、`-DisconnectFirst` で、既存の接続を切ってからサインインします。`output/quarantine` の隔離 CSV で、所属が見つからなかった人などを確認します。
 
-6. サマリーを作ります。
+   工程ごとに実行する場合は、次のとおりです。
 
    ```powershell
-   .\scripts\New-DepartmentSummary.ps1
+   .\scripts\Get-CopilotReport.ps1 -Apply                       # Graph で取得して保存（既存のファイルは、-Force がなければ上書きしない）
+   .\scripts\Publish-DepartmentReports.ps1 -Apply -PrepareOnly   # 部門別出力と検査だけ（配置しない）
+   .\scripts\Publish-DepartmentReports.ps1 -Apply                # 配置（publishMode に従う）
+   .\scripts\New-DepartmentSummary.ps1                           # サマリー
    ```
 
-   実行のたびに、集計の記録（`department-stats-<日付>.json`）を残します。次回の実行で、直前の記録と比べて、プロンプト数が伸びた部門を出します。28 日より短い間隔で実行すると、集計の範囲が重なり、差は小さく出ます。
+   配置は、固定のファイル名で、既存のファイルに上書きするので、同じ入力で再実行しても、ファイル数は増えません。配置のあと、内容を読み戻して、一致を確認します（同期フォルダーへの配置は、一時ファイルに書いて検査し、SHA-256 が一致してから、置き換えます）。
+
+   サマリーは、実行のたびに、集計の記録（`department-stats-<日付>.json`）を残します。次回の実行で、直前の記録と比べて、プロンプト数が伸びた部門を出します。28 日より短い間隔で実行すると、集計の範囲が重なり、差は小さく出ます。
 
 ## 部門別の CSV の仕様
 
-- 公開用 CSV は、現行の 20 列から、`User Principal Name` と `Display Name` を外し、`Department`（部門名。小文字に統一）と `Anonymous ID` を加えた 20 列です。
+- 公開用 CSV は、現行の 20 列から、`User Principal Name` と `Display Name` を外し、`Department`（部門名。所属の一覧の表記のまま）と `Anonymous ID` を加えた 20 列です。
+- 取り込む CSV（管理センターの CSV）は、列名で必要な 20 列を取り出します。列が増えていても（21 列以上でも）、`Report Period` が `28` でも `D28` でも、BOM の有無によらず、取り込めます。28 日以外の期間は、停止します。
 - `Anonymous ID` は、正規化した UPN と固定の塩を連結した SHA-256 の先頭 12 文字です。塩は、最初の実行で作り、`output/quarantine/anonymous-id-salt.bin` に、実行した OS ユーザーだけが復号できる形で保存します。削除すると、ID が変わります。これは仮名化で、再識別を完全に防ぐものではありません。
 - 次の人は、公開せず、隔離します。UPN が空、所属の一覧にない、部門が空、部門が食い違う、レポート内で UPN が重複している。
-- 配置の前に、次を検査し、1 件でも不合格なら、配置を始めません。列名と列順が許可リストと一致する、どのセルにも `@` がない、元の表示名と UPN が文字列として残っていない。
-- 隔離 CSV には、元の個人情報が含まれます。`output/quarantine` を、共有・アップロードしないでください。
+- 配置の前に、次を検査し、1 件でも不合格なら、配置を始めません（行数に比例した時間で終わります。5 万行台でも、数秒です）。
+  - 列名と列順が許可リストと一致する。
+  - どのセルにも `@` がない。
+  - 型が正しい（数値の列は、非負整数か空。日付の列は、空か日付形式。`Anonymous ID` は、12 桁の 16 進数。`Department` は、所属の一覧にある部門）。
+  - 元の表示名と UPN に、どのセルも完全一致しない（部分一致では見ないので、`ABE` などの表示名や、`IT` などの部門名を、誤検知しません）。
+- 隔離 CSV には、元の個人情報が含まれます。`output/quarantine` を、共有・アップロードしないでください。同期フォルダーの配置先に、`output/quarantine` と `input` は、指定できません。
 - 共有の設定は、変更しません。
 
 ## サマリーの所見を GitHub Copilot に作らせる
@@ -143,8 +172,15 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
 ## 動作確認の状況
 
 - 架空のデータでの自動テスト（Pester 6.2.0）: 通過（Pester 5.5 は未確認）
-- 検証用の Microsoft Entra テナントで、取得、部門別出力、SharePoint への配置（`Sites.Selected` と `Files.ReadWrite.All` の両方）、再実行での冪等性、サマリーを確認しました（各 1 回の観測。サインインはデバイスコード方式）。
-- 未確認: 通常のブラウザー方式のサインイン、502 の再試行の実動作、利用者の環境（権限、条件付きアクセス、匿名化の設定、同意のポリシー）。利用の前に、[docs/permissions.md](docs/permissions.md) の確認を行ってください。
+- 5 万行台の規模（52,114 行 × 20 列の合成データ。UPN と表示名は架空。`ABE`、`BABA`、`IT`、日本語の部門名を含む）の一気通貫（同期フォルダーへの配置）は、このリポジトリの作者の PC（Windows、PowerShell 7.6）で、十数秒で完了しました（計測値は、報告書に記載）。実行環境の速度で、前後します。
+- 検証用の Microsoft Entra テナント（架空のデータ）で、実行者（レポート閲覧者のロール）として、プラン A〜D を、通しで確認しました（デバイスコード方式のサインイン。各 1〜2 回の観測）。
+  - プラン A: Graph で取得し、Graph で SharePoint へ配置（`Files.ReadWrite.All`）。2 回目は、同じアイテム ID に上書きされ、内容のハッシュが同一。
+  - プラン B: 余分な列が 1 列あり、`Report Period` が `D28` の、管理センター風の CSV を取り込み、Graph で配置。
+  - プラン C: Graph で取得し、同期フォルダー（ローカルのフォルダー）へ配置。2 回実行して、ファイル数とハッシュが同一。
+  - プラン D: Microsoft.Graph.Authentication を読み込めない状態で、CSV の取り込みから同期フォルダーへの配置まで、サインインなしで完走。
+- 確認②（`Files.ReadWrite.All`）は、検証用テナントでは、組織全体の同意がないと、非管理者の実行者のサインインがブロックされました（[docs/permissions.md](docs/permissions.md)）。
+- Workspace Canvas（`.github/extensions/m365-copilot-report-studio`）は、Node 単体と、Canvas に対応した GitHub Copilot のホストで、読み込み、開く、アクション、同じ `instanceId` での再オープン、不正な要求の拒否（トークンなし、`Origin` や `Host` が違う、許可されていない設定項目）を確認しました。画面（ブラウザーの描画）の見た目は、確認していません。
+- 未確認: 通常のブラウザー方式のサインイン、502 の再試行の実動作、`Sites.Selected` での配置（今回のコードでは、未再確認）、利用者の環境（権限、条件付きアクセス、匿名化の設定、同意のポリシー）、Canvas に対応していない VS Code 以外の環境での Canvas。利用の前に、[docs/permissions.md](docs/permissions.md) の確認を行ってください。
 - 既知の注意:
   - デバイスコード方式では、`tenantId` を指定すると、最初の Graph 呼び出しが失敗する場合がありました（`tenantId` を外すと成功）。通常のブラウザー方式では未確認です。
   - 共通アプリに `Files.ReadWrite.All` の同意が残っていると、`uploadScopes` を `Sites.Selected` にしても、トークンに両方の権限が付き、`Sites.Selected` の範囲の制限が効きません（[docs/permissions.md](docs/permissions.md)）。
@@ -153,7 +189,7 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
 
 | 症状 | 原因と対処 |
 | --- | --- |
-| サインインで「管理者の承認が必要」（スクリプトは、しばらく待って「サインインに失敗しました」で停止） | アプリへの管理者の同意がありません。[docs/permissions.md](docs/permissions.md) の「管理者が同意する方法」を参照 |
+| サインインで「管理者の承認が必要」（スクリプトは、しばらく待って「サインインに失敗しました」で停止） | アプリへの管理者の同意がありません（`Reports.Read.All`、場合により `Files.ReadWrite.All`）。[docs/permissions.md](docs/permissions.md) の「管理者が同意する方法」を参照。同意を出せない場合は、プラン B・C・D に切り替えられます |
 | 取得が HTTP 403 | 実行者に、レポートを読めるロールがありません（グローバル閲覧者だけでは、ユーザー別の詳細は取得できません） |
 | 取得が HTTP 502 | 一時的な失敗です。スクリプトは、最大 5 回まで自動で再試行します |
 | 「UPN が実名ではありません」の警告 | レポートの匿名化が有効です。無効にしないと、所属と突合できません |

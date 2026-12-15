@@ -1,0 +1,323 @@
+// 固定の PowerShell スクリプトを実行し、個人情報を含まない結果だけを取り出す。
+// ブラウザーや Copilot からの入力は、許可した項目だけを検証して使い、コマンド文字列としては受け取らない。
+import { spawn } from "node:child_process";
+import { createReadStream, promises as fs } from "node:fs";
+import path from "node:path";
+
+export class BridgeError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+    }
+}
+
+const SOURCE_MODES = ["auto", "graph", "localCsv"];
+const PUBLISH_MODES = ["auto", "graph", "localFolder", "prepareOnly"];
+const EMAIL_PATTERN = /[^\s"'<>]+@[^\s"'<>]+/g;
+const SUMMARY_NAME = /^department-summary-\d{4}-\d{2}-\d{2}\.(md|html)$/;
+const DEFAULT_CONFIG = {
+    sourceMode: "auto",
+    publishMode: "auto",
+    siteUrl: "",
+    localPublishDirectory: "",
+    minUsers: 3,
+};
+
+// 保存できる設定項目と、値の検証。ここにない項目は、受け付けない。
+const CONFIG_VALIDATORS = {
+    sourceMode: (v) => SOURCE_MODES.includes(v) || "sourceMode は、auto、graph、localCsv のどれかにしてください。",
+    publishMode: (v) => PUBLISH_MODES.includes(v) || "publishMode は、auto、graph、localFolder、prepareOnly のどれかにしてください。",
+    siteUrl: (v) =>
+        typeof v === "string" && v.length <= 300 && (v === "" || /^https:\/\/[A-Za-z0-9.-]+(\/[^\s"'<>\\^`{|}\x00-\x1f]*)?$/.test(v)) ||
+        "siteUrl は、https で始まる SharePoint サイトの URL にしてください（空にもできます）。",
+    localPublishDirectory: (v) =>
+        typeof v === "string" && (v === "" || /^[^\x00-\x1f"<>|*?]{1,260}$/.test(v)) || "localPublishDirectory に使えない文字が含まれています。",
+    minUsers: (v) => (Number.isInteger(v) && v >= 1 && v <= 1000) || "minUsers は 1 から 1000 の整数にしてください。",
+};
+
+export function redact(value, limit = 300) {
+    return String(value ?? "").replace(EMAIL_PATTERN, "<redacted>").slice(0, limit);
+}
+
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const str = (v, limit = 200) => redact(v, limit);
+
+function pickDepartments(list) {
+    return (Array.isArray(list) ? list : list ? [list] : []).slice(0, 500);
+}
+
+// 実行結果（latest-run.json）から、表示してよい項目だけを取り出す。
+export function sanitizeRun(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    const summaryName = (v) => (typeof v === "string" && SUMMARY_NAME.test(v) ? v : "");
+    return {
+        state: str(raw.State, 30),
+        apply: raw.Apply === true,
+        plan: str(raw.Plan, 20),
+        sourceMode: str(raw.SourceMode, 20),
+        publishMode: str(raw.PublishMode, 20),
+        startedAt: str(raw.StartedAt, 40),
+        inputFile: str(path.basename(String(raw.InputFile ?? "")), 160),
+        inputRows: num(raw.InputRows),
+        publicRows: num(raw.PublicRows),
+        quarantineCount: num(raw.QuarantineCount),
+        countsMatch: raw.CountsMatch === true,
+        departments: pickDepartments(raw.Departments).map((d) => ({ department: str(d.Department, 120), rows: num(d.Rows) })),
+        uploads: pickDepartments(raw.Uploads).map((d) => ({ department: str(d.Department, 120), rows: num(d.Rows), status: str(d.Status, 30), replaced: d.Replaced === true })),
+        top: pickDepartments(raw.Top).slice(0, 3).map((d) => ({ department: str(d.Department, 120), users: num(d.Users), totalPrompts: num(d.TotalPrompts), promptsPerUser: num(d.PromptsPerUser) })),
+        surge: pickDepartments(raw.Surge).slice(0, 3).map((d) => ({ department: str(d.Department, 120), previous: num(d.Previous), current: num(d.Current), growthRate: num(d.GrowthRate) })),
+        summaryMarkdown: summaryName(raw.SummaryMarkdown),
+        summaryHtml: summaryName(raw.SummaryHtml),
+        steps: pickDepartments(raw.Steps).map((s) => ({ step: num(s.Step), title: str(s.Title, 160), status: str(s.Status, 20), seconds: num(s.Seconds) })),
+        durationSeconds: num(raw.DurationSeconds),
+        failedStep: str(raw.FailedStep, 30),
+        errorMessage: redact(raw.ErrorMessage, 400),
+    };
+}
+
+export function sanitizeCheck(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    return {
+        checkedAt: str(raw.CheckedAt, 40),
+        graphChecked: raw.GraphChecked === true,
+        check1: str(raw.Check1, 20),
+        check2: str(raw.Check2, 20),
+        sourceMode: str(raw.SourceMode, 20),
+        publishMode: str(raw.PublishMode, 20),
+        recommendedPlan: str(raw.RecommendedPlan, 20),
+        checks: pickDepartments(raw.Checks).map((c) => ({ name: str(c.Name, 160), status: str(c.Status, 20), detail: redact(c.Detail, 500) })),
+    };
+}
+
+async function readJson(file) {
+    try {
+        return JSON.parse((await fs.readFile(file, "utf8")).replace(/^\uFEFF/, ""));
+    } catch {
+        return null;
+    }
+}
+
+// 行数の目安（改行の数から、ヘッダーを除く）。内容は、読み取らない。
+async function countRows(file) {
+    let newlines = 0;
+    let lastByte = 10;
+    let size = 0;
+    for await (const chunk of createReadStream(file)) {
+        size += chunk.length;
+        let at = chunk.indexOf(10);
+        while (at !== -1) {
+            newlines++;
+            at = chunk.indexOf(10, at + 1);
+        }
+        lastByte = chunk[chunk.length - 1];
+    }
+    if (size === 0) return 0;
+    const lines = lastByte === 10 ? newlines : newlines + 1;
+    return Math.max(0, lines - 1);
+}
+
+export function planLetter(sourceMode, publishMode) {
+    return ({ "graph/graph": "A", "localCsv/graph": "B", "graph/localFolder": "C", "localCsv/localFolder": "D" })[`${sourceMode}/${publishMode}`] ?? "PrepareOnly";
+}
+
+export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutMs = 15 * 60 * 1000 }) {
+    const scripts = {
+        pipeline: path.join(repoRoot, "scripts", "Invoke-ReportPipeline.ps1"),
+        check: path.join(repoRoot, "scripts", "Test-ReportEnvironment.ps1"),
+    };
+    const configPath = path.join(repoRoot, "config.json");
+    const samplePath = path.join(repoRoot, "config.sample.json");
+    let job = null; // 直近の実行（実行中を含む）
+    let running = false;
+
+    async function readConfig() {
+        const raw = await readJson(configPath);
+        const config = { ...DEFAULT_CONFIG };
+        if (raw && typeof raw === "object") {
+            for (const key of Object.keys(DEFAULT_CONFIG)) if (raw[key] !== undefined && raw[key] !== null) config[key] = raw[key];
+        }
+        const dataDirectory = typeof raw?.dataDirectory === "string" && raw.dataDirectory ? raw.dataDirectory : "./output";
+        const inputDirectory = typeof raw?.inputDirectory === "string" && raw.inputDirectory ? raw.inputDirectory : "./input";
+        return {
+            exists: raw !== null,
+            config,
+            dataDirectory: path.resolve(repoRoot, dataDirectory),
+            inputDirectory: path.resolve(repoRoot, inputDirectory),
+        };
+    }
+
+    async function latestInput(directory) {
+        let entries;
+        try {
+            entries = await fs.readdir(directory, { withFileTypes: true });
+        } catch {
+            return null;
+        }
+        const files = [];
+        for (const entry of entries) {
+            if (!entry.isFile() || !entry.name.toLowerCase().endsWith(".csv")) continue;
+            const stat = await fs.stat(path.join(directory, entry.name));
+            files.push({ name: entry.name, mtimeMs: stat.mtimeMs, size: stat.size });
+        }
+        if (files.length === 0) return null;
+        files.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.name < b.name ? 1 : -1));
+        const latest = files[0];
+        return {
+            name: latest.name,
+            sizeKb: Math.round(latest.size / 1024),
+            modifiedAt: new Date(latest.mtimeMs).toISOString(),
+            rows: await countRows(path.join(directory, latest.name)),
+            count: files.length,
+        };
+    }
+
+    function resolveModes(config, input) {
+        const source = config.sourceMode === "auto" ? (input ? "localCsv" : "graph") : config.sourceMode;
+        let publish = config.publishMode;
+        if (publish === "auto") {
+            if (config.localPublishDirectory) publish = "localFolder";
+            else if (config.siteUrl && !/contoso\.sharepoint\.com/.test(config.siteUrl)) publish = "graph";
+            else publish = "prepareOnly";
+        }
+        return { source, publish, plan: planLetter(source, publish) };
+    }
+
+    async function readSummaryMarkdown(dataDirectory, run) {
+        if (!run?.summaryMarkdown) return "";
+        const summaryDirectory = path.join(dataDirectory, "summary");
+        const file = path.join(summaryDirectory, run.summaryMarkdown);
+        if (path.dirname(file) !== summaryDirectory) return "";
+        try {
+            return (await fs.readFile(file, "utf8")).replace(/^\uFEFF/, "").slice(0, 200_000);
+        } catch {
+            return "";
+        }
+    }
+
+    async function getStatus() {
+        const state = await readConfig();
+        const input = await latestInput(state.inputDirectory);
+        const modes = resolveModes(state.config, input);
+        const summaryDirectory = path.join(state.dataDirectory, "summary");
+        const run = sanitizeRun(await readJson(path.join(summaryDirectory, "latest-run.json")));
+        const check = sanitizeCheck(await readJson(path.join(summaryDirectory, "latest-environment-check.json")));
+        return {
+            configExists: state.exists,
+            config: state.config,
+            input,
+            resolved: modes,
+            latestRun: run,
+            latestCheck: check,
+            summaryMarkdown: await readSummaryMarkdown(state.dataDirectory, run),
+            job: job ? { kind: job.kind, state: job.state, startedAt: job.startedAt, steps: job.steps, message: job.message } : null,
+        };
+    }
+
+    async function updateConfig(input) {
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new BridgeError("invalid_config", "設定は、オブジェクトで指定してください。");
+        const keys = Object.keys(input);
+        if (keys.length === 0) throw new BridgeError("invalid_config", "保存する項目がありません。");
+        for (const key of keys) {
+            const validator = CONFIG_VALIDATORS[key];
+            if (!validator) throw new BridgeError("invalid_config", `この項目は、変更できません: ${key}`);
+            const result = validator(input[key]);
+            if (result !== true) throw new BridgeError("invalid_config", result);
+        }
+        if (running) throw new BridgeError("busy", "実行中は、設定を変更できません。");
+        let base = await readJson(configPath);
+        if (!base || typeof base !== "object") base = (await readJson(samplePath)) ?? {};
+        const next = { ...base, ...input };
+        const temporary = `${configPath}.${process.pid}.tmp`;
+        await fs.writeFile(temporary, JSON.stringify(next, null, 2) + "\n", "utf8");
+        await fs.rename(temporary, configPath);
+        log(`config.json を更新しました（${keys.join("、")}）。`);
+        return getStatus();
+    }
+
+    function run(kind, script, args, onLine) {
+        if (running) return Promise.reject(new BridgeError("busy", "別の実行が進行中です。終わるまで、お待ちください。"));
+        running = true;
+        job = { kind, state: "running", startedAt: new Date().toISOString(), steps: [], message: "" };
+        const current = job;
+        return new Promise((resolve) => {
+            let child;
+            try {
+                child = spawn(pwsh, ["-NoLogo", "-NoProfile", "-File", script, ...args], { cwd: repoRoot, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+            } catch (error) {
+                current.state = "failed";
+                current.message = "PowerShell 7（pwsh）を起動できませんでした。";
+                running = false;
+                resolve(current);
+                return;
+            }
+            let buffer = "";
+            const timer = setTimeout(() => {
+                current.message = "時間切れのため、停止しました。";
+                child.kill();
+            }, timeoutMs);
+            child.stdout.setEncoding("utf8");
+            child.stdout.on("data", (chunk) => {
+                buffer += chunk;
+                let at;
+                while ((at = buffer.indexOf("\n")) !== -1) {
+                    onLine(buffer.slice(0, at).replace(/\r$/, ""), current);
+                    buffer = buffer.slice(at + 1);
+                }
+            });
+            child.on("error", (error) => {
+                clearTimeout(timer);
+                current.state = "failed";
+                current.message = error.code === "ENOENT" ? "PowerShell 7（pwsh）が見つかりません。インストールしてから、もう一度実行してください。" : "PowerShell の起動に失敗しました。";
+                running = false;
+                resolve(current);
+            });
+            child.on("close", (code) => {
+                clearTimeout(timer);
+                if (current.state === "running") current.state = code === 0 ? "done" : "failed";
+                if (code !== 0 && !current.message) current.message = `終了コード ${code} で止まりました。詳細は、実行結果（失敗したステップ）を確認してください。`;
+                running = false;
+                resolve(current);
+            });
+        });
+    }
+
+    // 表示するのは、ステップの進行を示す行だけ。ほかの出力は、捨てる。
+    // 子プロセスの出力は、コンソールの文字コード（Windows では cp932）で届くため、ステップ名は番号から固定の文字列にする。
+    const STEP_TITLES = {
+        1: "取得（Graph）または input の CSV の取り込み",
+        2: "部門別出力・隔離・公開前の検査",
+        3: "配置（SharePoint または同期フォルダー）",
+        4: "サマリーの作成",
+    };
+    function pipelineLine(line, current) {
+        const match = /^##STEP ([1-4])\/4 (start|done|skipped)\b/.exec(line);
+        if (!match) return;
+        const step = Number(match[1]);
+        const existing = current.steps.find((s) => s.step === step);
+        const entry = existing ?? { step, status: "", title: STEP_TITLES[step] };
+        entry.status = match[2];
+        if (!existing) current.steps.push(entry);
+    }
+
+    async function runPipeline({ dryRun = true } = {}) {
+        if (typeof dryRun !== "boolean") throw new BridgeError("invalid_input", "dryRun は、true か false で指定してください。");
+        const args = dryRun ? [] : ["-Apply"];
+        log(`一括実行を開始します（${dryRun ? "dry-run" : "本実行"}）。`);
+        const result = await run("pipeline", scripts.pipeline, args, pipelineLine);
+        const status = await getStatus();
+        return { ...status, job: { kind: result.kind, state: result.state, startedAt: result.startedAt, steps: result.steps, message: result.message } };
+    }
+
+    async function runEnvironmentCheck({ checkGraph = true, switchAccount = false } = {}) {
+        if (typeof checkGraph !== "boolean" || typeof switchAccount !== "boolean") throw new BridgeError("invalid_input", "checkGraph と switchAccount は、true か false で指定してください。");
+        const args = [];
+        if (checkGraph) args.push("-CheckGraph");
+        if (checkGraph && switchAccount) args.push("-SwitchAccount");
+        log(`環境と権限の診断を開始します（${checkGraph ? "Graph の確認①②あり" : "この PC の状態のみ"}）。`);
+        const result = await run("check", scripts.check, args, () => {});
+        const status = await getStatus();
+        return { ...status, job: { kind: result.kind, state: result.state, startedAt: result.startedAt, steps: result.steps, message: result.message } };
+    }
+
+    return { getStatus, updateConfig, runPipeline, runEnvironmentCheck, isRunning: () => running };
+}

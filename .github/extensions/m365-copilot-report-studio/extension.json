@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "m365-copilot-report-studio",
+      "displayName": "Copilot レポート Studio",
+      "description": "Copilot 利用状況レポートの取得・部門別出力・配置・サマリー作成を、ボタンで実行する日本語の画面。個人情報は表示しない。",
+      "actions": [
+        {
+          "name": "get_status",
+          "description": "現在のモード、input の CSV の状況（ファイル名・行数・更新日時のみ）、推奨プラン、直近の実行結果を返す。個人情報は含まない。"
+        },
+        {
+          "name": "update_config",
+          "description": "config.json の許可された項目だけを保存する（sourceMode、publishMode、siteUrl、localPublishDirectory、minUsers）。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "sourceMode": { "type": "string", "enum": ["auto", "graph", "localCsv"] },
+              "publishMode": { "type": "string", "enum": ["auto", "graph", "localFolder", "prepareOnly"] },
+              "siteUrl": { "type": "string", "maxLength": 300 },
+              "localPublishDirectory": { "type": "string", "maxLength": 260 },
+              "minUsers": { "type": "integer", "minimum": 1, "maximum": 1000 }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "run_environment_check",
+          "description": "Test-ReportEnvironment.ps1 を実行し、環境と権限（確認①: Reports.Read.All、確認②: Files.ReadWrite.All）を診断して、推奨プラン（A〜D）を返す。checkGraph が true のときは、ブラウザーのサインインが必要になる。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "checkGraph": { "type": "boolean", "description": "Graph の確認①②を行う（既定は true）。" },
+              "switchAccount": { "type": "boolean", "description": "確認②の前に、サインインを切り替える（取得と配置で、別のアカウントを使うとき）。" }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "run_pipeline",
+          "description": "Invoke-ReportPipeline.ps1 を実行する。dryRun が true（既定）なら、配置せず検査だけ。false なら本実行（取得または input の CSV の取り込み、部門別出力、配置、サマリー作成）。",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "dryRun": { "type": "boolean", "description": "true は検査だけ（既定）。false で本実行。" }
+            },
+            "additionalProperties": false
+          }
+        }
+      ]
+    }
+  ]
+}

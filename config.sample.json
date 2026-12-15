@@ -1,7 +1,12 @@
 {
   "tenantId": "00000000-0000-0000-0000-000000000000",
+  "sourceMode": "auto",
+  "inputDirectory": "./input",
+  "publishMode": "auto",
   "siteUrl": "https://contoso.sharepoint.com/sites/report-destination",
-  "uploadScopes": ["Sites.Selected"],
+  "localPublishDirectory": "",
+  "uploadScopes": ["Files.ReadWrite.All"],
+  "disableWam": true,
   "dataDirectory": "./output",
   "masterPath": "./data/dept-master.csv",
   "minUsers": 3

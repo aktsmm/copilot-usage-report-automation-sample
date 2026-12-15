@@ -1,6 +1,8 @@
 # 実行時の設定・入力・出力は、リポジトリに含めない
 config.json
 data/dept-master.csv
+input/*
+!input/.gitkeep
 output/
 *.tmp
 *.lock

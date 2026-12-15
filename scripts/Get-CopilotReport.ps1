@@ -20,12 +20,13 @@ param(
     [switch]$Apply,
     [string]$OutputPath,
     [switch]$Force,
-    [string]$ConfigPath
+    [string]$ConfigPath,
+    [switch]$DisconnectFirst
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'Common.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 
 $columns = Get-ExportColumns
 if (-not $Apply) {
@@ -43,19 +44,18 @@ if ((Test-Path -LiteralPath $OutputPath) -and -not $Force) {
 $outputDirectory = Split-Path -Parent $OutputPath
 if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) { [void](New-Item -ItemType Directory -Path $outputDirectory) }
 
-[void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All'))
+[void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst)
 $response = Invoke-ReportGraphRequest -Uri "/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
 if ($response.Status -ne 200) {
     throw "レポートの取得に失敗しました（HTTP $($response.Status)）。ロール（レポート閲覧者など）と、管理者の同意を確認してください。"
 }
 if ([string]::IsNullOrWhiteSpace($response.Text)) { throw 'Graph から、空の応答が返りました。' }
 
-$rows = @(ConvertTo-ExportRows -CsvText $response.Text -Columns $columns)
+$table = ConvertTo-ExportTable -Table (Read-CsvTable -Text $response.Text) -Columns $columns
 $headers = @($columns.name)
-if ($rows.Count -eq 0) { throw 'レポートに、利用者の行がありません。' }
-$sampleUpn = [string]$rows[0].'User Principal Name'
-if ($sampleUpn -notmatch '@') {
+if ($table.Rows.Count -eq 0) { throw 'レポートに、利用者の行がありません。' }
+if ($table.Rows[0][[Array]::IndexOf($table.Headers, 'User Principal Name')] -notmatch '@') {
     Write-Warning 'UPN が実名ではありません。レポートの匿名化の設定が有効の可能性があります（手順書の「レポートの匿名化の設定」を参照）。所属との突合はできません。'
 }
-Write-VerifiedCsv -Path $OutputPath -Bytes (Get-CsvBytes $rows $headers) -Headers $headers -ExpectedRows $rows.Count -Overwrite:$Force
-[pscustomobject]@{ OutputPath = $OutputPath; UserCount = $rows.Count; ColumnCount = 20; Period = 'D28'; ApiVersion = 'v1.0' }
+Write-VerifiedCsv -Path $OutputPath -Bytes (Get-CsvBytesFromTable -Headers $headers -Rows $table.Rows) -Headers $headers -ExpectedRows $table.Rows.Count -Overwrite:$Force
+[pscustomobject]@{ OutputPath = $OutputPath; UserCount = $table.Rows.Count; ColumnCount = 20; Period = 'D28'; ApiVersion = 'v1.0' }
