@@ -46,28 +46,32 @@ else { Add-Check 'Microsoft.Graph.Authentication' 'Info' '未導入です。Grap
 
 # 3. 設定
 $config = $null
+$sampleConfigPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'config.sample.json'
 try {
     $config = Get-ReportConfig -Path $ConfigPath
     Add-Check 'config.json' 'OK' "読み込めました（sourceMode=$($config.SourceMode)、publishMode=$($config.PublishMode)）"
-} catch { Add-Check 'config.json' 'NG' $_.Exception.Message }
+} catch {
+    Add-Check 'config.json' 'Info' 'まだ作成されていません（初期設定時に config.sample.json から作成します）。'
+}
+$effectiveConfig = if ($null -ne $config) { $config } elseif ([string]::IsNullOrWhiteSpace($ConfigPath) -and (Test-Path -LiteralPath $sampleConfigPath -PathType Leaf)) { Get-ReportConfig -Path $sampleConfigPath } else { $null }
 
 $latest = $null
 $sourceMode = $null
 $publishMode = $null
-if ($null -ne $config) {
-    $latest = Get-LatestInputCsv -Directory $config.InputDirectory
+if ($null -ne $effectiveConfig) {
+    $latest = Get-LatestInputCsv -Directory $effectiveConfig.InputDirectory
     if ($null -ne $latest) { Add-Check 'input の CSV' 'OK' "最新: $($latest.Name)（$($latest.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))、$([Math]::Round($latest.Length / 1KB)) KB）" }
-    else { Add-Check 'input の CSV' 'Info' "CSV がありません（$($config.InputDirectory)）。管理センターからダウンロードした CSV を入れると、手動 CSV のプラン（B・D）が使えます。" }
-    try { $sourceMode = (Resolve-SourceMode -Config $config).Mode } catch { $sourceMode = $null }
-    $publishMode = Resolve-PublishMode -Config $config
+    else { Add-Check 'input の CSV' 'Info' "CSV がありません（$($effectiveConfig.InputDirectory)）。管理センターからダウンロードした CSV を入れると、手動 CSV のプラン（B・D）が使えます。" }
+    try { $sourceMode = (Resolve-SourceMode -Config $effectiveConfig).Mode } catch { $sourceMode = $null }
+    $publishMode = Resolve-PublishMode -Config $effectiveConfig
     Add-Check '取得元（sourceMode の判定）' 'Info' $(if ($sourceMode) { $sourceMode } else { '決められません（localCsv を指定していますが、CSV がありません）' })
     Add-Check '配置先（publishMode の判定）' 'Info' $publishMode
-    if ($config.LocalPublishDirectory) {
-        if (Test-Path -LiteralPath $config.LocalPublishDirectory -PathType Container) { Add-Check 'localPublishDirectory' 'OK' '同期フォルダー（配置先）が見つかりました。' }
+    if ($effectiveConfig.LocalPublishDirectory) {
+        if (Test-Path -LiteralPath $effectiveConfig.LocalPublishDirectory -PathType Container) { Add-Check 'localPublishDirectory' 'OK' '同期フォルダー（配置先）が見つかりました。' }
         else { Add-Check 'localPublishDirectory' 'NG' '設定されたフォルダーが見つかりません。' }
     } else { Add-Check 'localPublishDirectory' 'Info' '未設定です（同期フォルダーへ配置するプラン C・D では、設定が必要です）。' }
-    if (Test-Path -LiteralPath $config.MasterPath -PathType Leaf) { Add-Check '所属の一覧' 'OK' '見つかりました。' }
-    else { Add-Check '所属の一覧' 'NG' "見つかりません（$($config.MasterPath)）。" }
+    if (Test-Path -LiteralPath $effectiveConfig.MasterPath -PathType Leaf) { Add-Check '所属の一覧' 'OK' '見つかりました。' }
+    else { Add-Check '所属の一覧' 'Info' "まだ配置されていません（$($effectiveConfig.MasterPath)）。" }
 }
 
 # 4. Graph の確認（-CheckGraph のときだけ）
@@ -75,9 +79,9 @@ $check1 = 'Skipped'
 $check2 = 'Skipped'
 if ($CheckGraph) {
     if ($null -eq $graphModule) { throw 'Microsoft.Graph.Authentication が未導入のため、-CheckGraph は実行できません。' }
-    if ($null -eq $config) { throw 'config.json を読み込めないため、-CheckGraph は実行できません。' }
+    if ($null -eq $effectiveConfig) { throw '設定ファイルを読み込めないため、-CheckGraph は実行できません。' }
     try {
-        [void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst)
+        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst)
         $response = Invoke-ReportGraphRequest -Uri "/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
         if ($response.Status -eq 200) { $check1 = 'OK'; Add-Check '確認① レポートの取得（Reports.Read.All）' 'OK' 'HTTP 200。Graph で取得できます。' }
         else {
@@ -89,7 +93,7 @@ if ($CheckGraph) {
         Add-Check '確認① レポートの取得（Reports.Read.All）' 'NG' ([regex]::Replace($_.Exception.Message, '[^\s"''<>]+@[^\s"''<>]+', '<redacted>'))
     }
     try {
-        [void](Connect-ReportGraph -Config $config -Scopes @('Files.ReadWrite.All') -DisconnectFirst:$SwitchAccount)
+        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Files.ReadWrite.All') -DisconnectFirst:$SwitchAccount)
         $check2 = 'OK'
         Add-Check '確認② ファイルの配置（Files.ReadWrite.All）' 'OK' 'サインインでき、スコープが付いています。Graph で SharePoint へ配置できます（配置先のサイトへの書き込み権限は、実行時に確認します）。'
     } catch {
@@ -122,8 +126,8 @@ $result = [pscustomobject][ordered]@{
     SourceMode = $sourceMode; PublishMode = $publishMode; RecommendedPlan = $recommended; Checks = $checks.ToArray()
 }
 foreach ($check in $checks) { Write-Host ("[{0,-7}] {1}: {2}" -f $check.Status, $check.Name, $check.Detail) }
-if ($null -ne $config) {
-    $summaryDirectory = Join-Path $config.DataDirectory 'summary'
+if ($null -ne $effectiveConfig) {
+    $summaryDirectory = Join-Path $effectiveConfig.DataDirectory 'summary'
     if (-not (Test-Path -LiteralPath $summaryDirectory)) { [void](New-Item -ItemType Directory -Path $summaryDirectory) }
     [IO.File]::WriteAllText((Join-Path $summaryDirectory 'latest-environment-check.json'), ($result | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
 }

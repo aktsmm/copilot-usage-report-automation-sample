@@ -574,4 +574,10 @@ Describe 'Invoke-ReportPipeline（一気通貫）' -Skip:(-not $IsWindows) {
         $record.FailedStep | Should -Be '事前準備'
         $record.ErrorMessage | Should -Match 'config\.sample\.json'
     }
+    It 'Test-ReportEnvironment.ps1 は config.json が未作成でもエラーにならず環境診断を返す' {
+        $missing = Join-Path (New-TempDirectory) 'config.json'
+        $diag = & (Join-Path $script:Root 'scripts/Test-ReportEnvironment.ps1') -ConfigPath $missing 6>$null
+        $diag.GraphChecked | Should -BeFalse
+        @($diag.Checks | Where-Object Name -eq 'config.json')[0].Status | Should -Be 'Info'
+    }
 }
