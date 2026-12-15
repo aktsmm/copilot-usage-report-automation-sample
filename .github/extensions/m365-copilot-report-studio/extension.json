@@ -12,6 +12,10 @@
           "description": "現在のモード、input の CSV の状況（ファイル名・行数・更新日時のみ）、推奨プラン、直近の実行結果を返す。個人情報は含まない。"
         },
         {
+          "name": "prepare_sample",
+          "description": "初回のお試し用に、未作成の config.json、data/dept-master.csv、input のサンプル CSV を同梱サンプルから用意する（既存のファイルは上書きしない）。"
+        },
+        {
           "name": "update_config",
           "description": "config.json の許可された項目だけを保存する（sourceMode、publishMode、siteUrl、localPublishDirectory、minUsers）。",
           "inputSchema": {

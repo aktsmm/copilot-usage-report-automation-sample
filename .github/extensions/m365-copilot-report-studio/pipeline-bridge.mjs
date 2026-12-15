@@ -138,12 +138,22 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
         }
         const dataDirectory = typeof raw?.dataDirectory === "string" && raw.dataDirectory ? raw.dataDirectory : "./output";
         const inputDirectory = typeof raw?.inputDirectory === "string" && raw.inputDirectory ? raw.inputDirectory : "./input";
+        const masterSetting = typeof raw?.masterPath === "string" && raw.masterPath ? raw.masterPath : "./data/dept-master.csv";
         return {
             exists: raw !== null,
             config,
             dataDirectory: path.resolve(repoRoot, dataDirectory),
             inputDirectory: path.resolve(repoRoot, inputDirectory),
+            masterPath: path.resolve(repoRoot, masterSetting),
         };
+    }
+
+    async function fileExists(target) {
+        try {
+            return (await fs.stat(target)).isFile();
+        } catch {
+            return false;
+        }
     }
 
     async function latestInput(directory) {
@@ -203,6 +213,7 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
         const check = sanitizeCheck(await readJson(path.join(summaryDirectory, "latest-environment-check.json")));
         return {
             configExists: state.exists,
+            masterExists: await fileExists(state.masterPath),
             config: state.config,
             input,
             resolved: modes,
@@ -299,12 +310,42 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
         if (!existing) current.steps.push(entry);
     }
 
+    async function prepareSample() {
+        if (running) throw new BridgeError("busy", "実行中は、サンプルの準備を行えません。");
+        const created = [];
+        if (!(await fileExists(configPath))) {
+            await fs.copyFile(samplePath, configPath);
+            created.push("config.json");
+        }
+        const state = await readConfig();
+        const masterSample = path.join(repoRoot, "data", "dept-master.sample.csv");
+        if (!(await fileExists(state.masterPath)) && (await fileExists(masterSample))) {
+            await fs.mkdir(path.dirname(state.masterPath), { recursive: true });
+            await fs.copyFile(masterSample, state.masterPath);
+            created.push("data/dept-master.csv");
+        }
+        const existingInput = await latestInput(state.inputDirectory);
+        const exportSample = path.join(repoRoot, "data", "sample-export.csv");
+        if (!existingInput && (await fileExists(exportSample))) {
+            await fs.mkdir(state.inputDirectory, { recursive: true });
+            await fs.copyFile(exportSample, path.join(state.inputDirectory, "FastCopilotActivityUserDetail_sample.csv"));
+            created.push("input/FastCopilotActivityUserDetail_sample.csv");
+        }
+        log(created.length ? `サンプルデータを準備しました（${created.join("、")}）。` : "設定と入力ファイルはすでに揃っています。");
+        const status = await getStatus();
+        return { ...status, preparedFiles: created };
+    }
+
     async function runPipeline({ dryRun = true } = {}) {
         if (typeof dryRun !== "boolean") throw new BridgeError("invalid_input", "dryRun は、true か false で指定してください。");
         const args = dryRun ? [] : ["-Apply"];
         log(`一括実行を開始します（${dryRun ? "dry-run" : "本実行"}）。`);
         const result = await run("pipeline", scripts.pipeline, args, pipelineLine);
         const status = await getStatus();
+        if (result.state === "failed" && status.latestRun?.state === "Failed" && status.latestRun.errorMessage) {
+            result.message = `${status.latestRun.failedStep || "エラー"}: ${status.latestRun.errorMessage}`;
+            if (job === result) job.message = result.message;
+        }
         return { ...status, job: { kind: result.kind, state: result.state, startedAt: result.startedAt, steps: result.steps, message: result.message } };
     }
 
@@ -319,5 +360,5 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
         return { ...status, job: { kind: result.kind, state: result.state, startedAt: result.startedAt, steps: result.steps, message: result.message } };
     }
 
-    return { getStatus, updateConfig, runPipeline, runEnvironmentCheck, isRunning: () => running };
+    return { getStatus, prepareSample, updateConfig, runPipeline, runEnvironmentCheck, isRunning: () => running };
 }

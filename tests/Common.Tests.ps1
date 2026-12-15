@@ -565,4 +565,13 @@ Describe 'Invoke-ReportPipeline（一気通貫）' -Skip:(-not $IsWindows) {
         $record.State | Should -Be 'Failed'
         $record.FailedStep | Should -Be 'Step 2'
     }
+    It 'config.json がまだ無い初回状態でも、事前準備の案内を latest-run.json に残す' {
+        $emptyDir = New-TempDirectory
+        $missingConfig = Join-Path $emptyDir 'config.json'
+        { & (Join-Path $script:Root 'scripts/Invoke-ReportPipeline.ps1') -ConfigPath $missingConfig 6>$null } | Should -Throw '*config.sample.json*'
+        $record = Get-Content (Join-Path $emptyDir 'output/summary/latest-run.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $record.State | Should -Be 'Failed'
+        $record.FailedStep | Should -Be '事前準備'
+        $record.ErrorMessage | Should -Match 'config\.sample\.json'
+    }
 }

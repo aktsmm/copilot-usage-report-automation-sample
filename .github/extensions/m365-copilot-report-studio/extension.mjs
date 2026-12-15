@@ -32,6 +32,13 @@ const asCanvasError = (error) => (error instanceof BridgeError ? new CanvasError
 
 const actionHandlers = {
     get_status: async () => bridge.getStatus(),
+    prepare_sample: async () => {
+        try {
+            return await bridge.prepareSample();
+        } catch (error) {
+            throw asCanvasError(error);
+        }
+    },
     update_config: async ({ input }) => {
         try {
             return await bridge.updateConfig(input ?? {});

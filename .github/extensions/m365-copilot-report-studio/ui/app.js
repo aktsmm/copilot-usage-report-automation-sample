@@ -57,7 +57,8 @@ function renderInput(status) {
   } else {
     add("input の CSV", "なし（管理センターの CSV を ./input に入れると、手動 CSV のプランが使えます）");
   }
-  add("config.json", status.configExists ? "あり" : "なし（設定を保存すると、config.sample.json から作ります）");
+  add("config.json", status.configExists ? "あり" : "なし（「サンプルデータでお試し準備」または下の「設定を保存」で作れます）");
+  add("所属の一覧（dept-master.csv）", status.masterExists ? "あり" : "なし（「サンプルデータでお試し準備」で架空サンプルを作れます）");
   add("推奨・現在のプラン", PLAN_TEXT[status.resolved.plan] || status.resolved.plan);
   if (status.latestCheck) add("直近の権限チェック", `${status.latestCheck.checkedAt}（推奨: ${status.latestCheck.recommendedPlan}）`);
 }
@@ -164,7 +165,7 @@ function render(status) {
   renderResult(status);
   renderChecks(status);
   fillForm(status);
-  for (const id of ["dryRunButton", "applyButton", "saveButton", "checkLocalButton", "checkGraphButton"]) $(id).disabled = running;
+  for (const id of ["sampleButton", "dryRunButton", "applyButton", "saveButton", "checkLocalButton", "checkGraphButton"]) $(id).disabled = running;
   if (running) setMessage("runMessage", status.job.kind === "pipeline" ? "実行中です…（Graph を使う場合は、ブラウザーのサインインが開くことがあります）" : "診断中です…（サインインが必要な場合があります）");
   else if (status.job && status.job.state === "failed") setMessage("runMessage", status.job.message || "失敗しました。", "error");
   else if (status.job && status.job.state === "done") setMessage("runMessage", "完了しました。", "ok");
@@ -180,6 +181,14 @@ async function start(path, body) {
   try { setMessage("runMessage", ""); render(await api(path, body)); } catch (error) { setMessage("runMessage", error.message, "error"); }
 }
 
+$("sampleButton").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/prepare-sample", {});
+    render(res);
+    const files = Array.isArray(res.preparedFiles) && res.preparedFiles.length ? `（作成: ${res.preparedFiles.join("、")}）` : "（既存のファイルをそのまま使います）";
+    setMessage("runMessage", `お試し準備ができました${files}。続けて「確認だけ（dry-run）」または「本実行」を押して試せます。`, "ok");
+  } catch (error) { setMessage("runMessage", error.message, "error"); }
+});
 $("dryRunButton").addEventListener("click", () => start("/api/run", { dryRun: true }));
 $("applyButton").addEventListener("click", () => {
   const button = $("applyButton");

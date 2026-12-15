@@ -1,6 +1,19 @@
 # Copilot 利用状況レポートの自動化（サンプル）
 
-Microsoft 365 Copilot の利用状況レポートを、Microsoft Graph から取得（または管理センターの CSV を取り込み）、所属を付けて部門別の CSV にして、SharePoint（または PC の同期フォルダー）に配置するサンプルです。PowerShell で、実行者本人のサインインで動きます。GitHub Copilot に指示して、自分の環境に合わせて直すことを想定しています。
+Microsoft 365 Copilot の利用状況レポートを、所属（部門）ごとに分けて個人情報を除いた CSV にし、SharePoint（または PC の同期フォルダー）へ配置して、上位部門などのサマリーまで自動で作るサンプルです。
+
+## はじめての方へ（コマンドを覚えなくても大丈夫です）
+
+VS Code でこのフォルダーを開いたら、まずは **GitHub Copilot のチャット欄**に次のような一言を送ってみてください。必要な準備やコマンド実行を Copilot が案内・代行します。
+
+- **まずは手元の架空データで動きを見たいとき**（サインイン不要・安全）
+  `サンプルデータで試して`
+- **ボタン画面（Studio）で操作したいとき**（Workspace Canvas 対応の VS Code の場合）
+  `キャンバス開いて`
+- **自分の環境でどこまで自動実行できるか調べたいとき**
+  `何から始めればいい？環境を確認して`
+- **管理センターからダウンロードした CSV を `input` フォルダーに入れたあと**
+  `新しい CSV 入れたよ`
 
 ```
 1 取得 または CSV の取り込み  →  2 所属付加・部門別出力  →  3 配置  →  4 サマリー（上位 3・急に伸びた部門）
@@ -54,25 +67,45 @@ Canvas が使えない環境では、②か③で、同じ処理を実行でき�
 
 Copilot のチャットに読み込ませる情報（UPN、表示名、所属の一覧など）の範囲は、組織の方針に合わせて決めてください。
 
-## 手順 0: 最短確認（実行者本人のアカウントで）
+## 手順 0: 事前の権限チェック（確認①・確認②）
 
-実際にレポートを取得する方の PowerShell 7 で、次を実行します。最後の行が `200` なら、管理者の同意、実行者のロール、サインインの制限は足りています。管理者のアカウントでは、確認になりません。
+どのプラン（A〜D）で進めるかを決めるため、PowerShell 7 で次のスクリプトを実行すると、**確認①（レポート取得）** と **確認②（SharePoint 配置）** をまとめて診断できます（読み取り・サインイン確認のみで、環境の設定は変更されません）。
 
 ```powershell
-Connect-MgGraph -Scopes "Reports.Read.All"
-$base = "https://graph.microsoft.com/v1.0/copilot/reports"
-$uri = "$base/getMicrosoft365CopilotUsageUserDetail(period='D28')"
-$r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage
-[int]$r.StatusCode
+.\scripts\Test-ReportEnvironment.ps1 -CheckGraph
+```
+
+個別のコマンドで 1 つずつ確かめる場合は、次を実行してください。
+
+**【確認①：レポート取得の確認】**（当日レポート取得に使う予定のアカウントでサインインします。普段 M365 管理センターでお使いの「Exchange 管理者」アカウントがあれば、そちらでそのまま確認いただけます）
+
+```powershell
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+Set-MgGraphOption -DisableLoginByWAM $true
+Connect-MgGraph -Scopes "Reports.Read.All" -NoWelcome -ContextScope Process
+if (Get-MgContext) {
+    $uri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
+    $r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage -SkipHttpErrorCheck
+    [int]$r.StatusCode
+}
+```
+
+**【確認②：SharePoint 配置の確認】**（当日 SharePoint へのアップロードに使う予定のアカウント＝普段の一般ユーザーアカウント等でサインインします）
+
+```powershell
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
+Set-MgGraphOption -DisableLoginByWAM $true
+Connect-MgGraph -Scopes "Files.ReadWrite.All" -NoWelcome -ContextScope Process
+if (Get-MgContext) { (Get-MgContext).Scopes -contains "Files.ReadWrite.All" }
 ```
 
 | 結果 | 意味 |
 | --- | --- |
-| 200 | 問題なし。匿名化の設定、配置先の書き込み、所属の一覧は、別に確認します |
-| 「管理者の承認が必要」 | アプリへの管理者の同意がありません |
-| 403 | 実行者に、レポートを読めるロールがありません |
-| サインインが止まる | 条件付きアクセスなどの制限の可能性があります |
-| 502 | 一時的な失敗です。数秒おいて、もう一度実行します |
+| 確認①が `200` | レポート取得の管理者同意もロールも揃っています（プラン A・C が使えます） |
+| 確認①が `403` | 管理者同意は通っています。Exchange 管理者でサインインするか、作業担当者に「レポート閲覧者（Reports Reader）」ロールを付与すると取得できます |
+| ブラウザーで「管理者の承認が必要」（赤字エラー） | アプリへの管理者の同意が未設定です。同意が間に合わない場合も、手動 CSV や PC 同期フォルダーを使うプラン B・C・D でそのまま進められます |
+| 確認②が `True` | SharePoint 自動配置用のスコープも利用可能です（配置先サイトの編集メンバーであれば配置できます） |
+| 確認①が `502` | Graph 側の一時的な失敗です。数秒おいてもう一度実行します（本実行スクリプトは自動で最大 5 回再試行します） |
 
 詳細は、[docs/permissions.md](docs/permissions.md) を参照してください。
 

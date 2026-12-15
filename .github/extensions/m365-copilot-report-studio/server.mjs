@@ -92,6 +92,7 @@ export function createStudioServer({ bridge, uiDirectory, log = () => {} }) {
             }
         }
         if (pathname === "/api/config") return sendJson(res, 200, await bridge.updateConfig(body));
+        if (pathname === "/api/prepare-sample") return sendJson(res, 200, await bridge.prepareSample());
         if (pathname === "/api/run" || pathname === "/api/check") {
             if (bridge.isRunning()) throw new BridgeError("busy", "別の実行が進行中です。終わるまで、お待ちください。");
             // 長い処理なので、開始だけを返し、画面は /api/status で進行を確認する。

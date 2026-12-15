@@ -1,7 +1,8 @@
 # Copilot 利用状況レポート自動化: Copilot への指示
 
-このリポジトリは、Copilot 利用状況レポートを、部門別に分けて公開用 CSV にし、配置してサマリーを作るサンプルです。次の言葉をかけられたら、下の手順で動いてください。
+このリポジトリは、Copilot 利用状況レポートを、部門別に分けて公開用 CSV にし、配置してサマリーを作るサンプルです。Git や PowerShell に慣れていない方にもやさしい言葉で案内し、次の言葉をかけられたら下の手順で動いてください。
 
+- 「はじめてです」「何から始めればいい？」「サンプルデータで試して」
 - 「新しい CSV 入れたよ」「今月分を実行して」
 - 「初期設定して」「環境を確認して」
 - 「キャンバス開いて」「Studio を開いて」
@@ -26,7 +27,8 @@
    3. 依頼があるか、確認が取れたら、`.\scripts\Invoke-ReportPipeline.ps1 -Apply` を実行する。
    4. `output/summary/` の `latest-run.json` と、最新の `department-summary-*.md` を読み、利用上位 3 部門と、急に伸びた部門（あれば）について、日本語で所見を書く。数値は表のとおりに書き、表にない数値や個人の情報は、書かない。
    5. サーバー不要で開ける、単一の HTML のサマリー（`output/summary/latest-summary.html`）の場所を伝える。ダブルクリックで開ける。
-3. 「初期設定して」と言われたら、`.\scripts\Test-ReportEnvironment.ps1`（この PC の状態だけ。サインインなし）を実行し、結果を伝える。Graph の権限（確認①②）は、`-CheckGraph` で確認する。ブラウザーのサインインが必要なので、実行前に、そのことを伝える。`config.json` がなければ、`config.sample.json` をコピーして作り、値を、利用者に確認しながら埋める。
+3. 「初期設定して」「何から始めればいい？」と言われたら、まず「① 架空サンプルで今すぐ動きを試す（サインイン不要）」と「② 実際の環境向けに権限と設定を確認する」のどちらから始めるか案内し、`.\scripts\Test-ReportEnvironment.ps1`（この PC の状態だけ。サインインなし）を実行して結果をやさしく伝える。Graph の権限（確認①②）は `-CheckGraph` で確認する（ブラウザーのサインインが開くことを先に伝える）。`config.json` がなければ、`config.sample.json` をコピーして作り、値を利用者に確認しながら埋める。
+4. 「サンプルデータで試して」と言われたら、既存のファイルを上書きしないことを確認したうえで、未作成の `config.json`（`config.sample.json` から）、`data/dept-master.csv`（`data/dept-master.sample.csv` から）、`input/FastCopilotActivityUserDetail_sample.csv`（`data/sample-export.csv` から、input に CSV がない場合のみ）を用意し、`.\scripts\Invoke-ReportPipeline.ps1 -Apply -PublishMode prepareOnly` を実行して、生成されたサマリーと `output/summary/latest-summary.html` の開き方を案内する（Canvas が使える場合は `prepare_sample` アクションでもよい）。
 
 ## プラン
 

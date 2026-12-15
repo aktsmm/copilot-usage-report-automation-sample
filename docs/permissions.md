@@ -78,6 +78,6 @@ https://login.microsoftonline.com/<テナント ID>/v2.0/adminconsent?client_id=
 
 承諾のあと、localhost への接続エラーが表示されますが、同意は付与されています。
 
-管理者が自分のアカウントで `Connect-MgGraph` を実行して許可する方法もありますが、「組織の代わりに同意する」のチェックは、特権ロール管理者以上にだけ表示されます。クラウド アプリケーション管理者などは、本人だけの同意になり、他のユーザーには効きません。 [同意画面のしくみ](https://learn.microsoft.com/ja-jp/entra/identity-platform/application-consent-experience)
+管理者が自分のアカウントで `Connect-MgGraph` を実行して許可する方法もありますが、検証用の環境では「組織の代理として同意する」のチェックはグローバル管理者の画面にだけ表示されました（特権ロール管理者、クラウド アプリケーション管理者などでは表示されず、本人 1 名だけの同意になりました）。確実に組織全体の同意にするには、上の同意用 URL を使うか、グローバル管理者がチェックを入れてください。 [同意画面のしくみ](https://learn.microsoft.com/ja-jp/entra/identity-platform/application-consent-experience)
 
 エンタープライズ アプリの画面の「管理者の同意を与えます」ボタンは使わないでください。検証では、レポートの読み取りの許可が付かず、既存の同意が置き換わりました（1 回の観測）。

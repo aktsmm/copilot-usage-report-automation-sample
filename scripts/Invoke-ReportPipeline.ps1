@@ -32,18 +32,15 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Import-Module (Join-Path $PSScriptRoot 'Common.psm1')
 
-$config = Get-ReportConfig -Path $ConfigPath
-$source = Resolve-SourceMode -Config $config -Override $SourceMode -InputCsvPath $InputCsvPath
-$resolvedPublish = Resolve-PublishMode -Config $config -Override $PublishMode
-$plan = switch ("$($source.Mode)/$resolvedPublish") {
-    'graph/graph' { 'A' } 'localCsv/graph' { 'B' } 'graph/localFolder' { 'C' } 'localCsv/localFolder' { 'D' } default { 'PrepareOnly' }
-}
-$summaryDirectory = Join-Path $config.DataDirectory 'summary'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+$initialBase = if ($ConfigPath) { Split-Path -Parent ([IO.Path]::GetFullPath($ConfigPath)) } else { $repoRoot }
+$summaryDirectory = Join-Path (Join-Path $initialBase 'output') 'summary'
 $runPath = Join-Path $summaryDirectory 'latest-run.json'
 $watch = [Diagnostics.Stopwatch]::StartNew()
 $steps = [Collections.Generic.List[object]]::new()
+$plan = 'PrepareOnly'
 $run = [ordered]@{
-    State = 'Running'; Apply = [bool]$Apply; Plan = $plan; SourceMode = $source.Mode; PublishMode = $resolvedPublish
+    State = 'Running'; Apply = [bool]$Apply; Plan = $plan; SourceMode = ''; PublishMode = ''
     StartedAt = (Get-Date).ToString('s'); InputFile = ''; InputRows = 0; PublicRows = 0; QuarantineCount = 0; CountsMatch = $false
     Departments = @(); Uploads = @(); Top = @(); Surge = @(); SummaryMarkdown = ''; SummaryHtml = ''
     Steps = $steps; DurationSeconds = 0; FailedStep = ''; ErrorMessage = ''
@@ -65,6 +62,18 @@ $childCommon = @{}
 if ($ConfigPath) { $childCommon.ConfigPath = $ConfigPath }
 $currentStep = 0
 try {
+    $config = Get-ReportConfig -Path $ConfigPath
+    $source = Resolve-SourceMode -Config $config -Override $SourceMode -InputCsvPath $InputCsvPath
+    $resolvedPublish = Resolve-PublishMode -Config $config -Override $PublishMode
+    $plan = switch ("$($source.Mode)/$resolvedPublish") {
+        'graph/graph' { 'A' } 'localCsv/graph' { 'B' } 'graph/localFolder' { 'C' } 'localCsv/localFolder' { 'D' } default { 'PrepareOnly' }
+    }
+    $run.Plan = $plan
+    $run.SourceMode = $source.Mode
+    $run.PublishMode = $resolvedPublish
+    $summaryDirectory = Join-Path $config.DataDirectory 'summary'
+    $runPath = Join-Path $summaryDirectory 'latest-run.json'
+
     # Step 1
     $currentStep = 1
     $stepWatch = [Diagnostics.Stopwatch]::StartNew()
@@ -140,7 +149,7 @@ try {
     [pscustomobject]$run
 } catch {
     $run.State = 'Failed'
-    $run.FailedStep = "Step $currentStep"
+    $run.FailedStep = if ($currentStep -eq 0) { '事前準備' } else { "Step $currentStep" }
     # 実行結果の記録に、メールアドレスが混じらないようにする。
     $run.ErrorMessage = [regex]::Replace($_.Exception.Message, '[^\s"''<>]+@[^\s"''<>]+', '<redacted>')
     Save-Run
