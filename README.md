@@ -81,12 +81,12 @@ Copilot のチャットに読み込ませる情報（UPN、表示名、所属の
 **【確認①：レポート取得の確認】**（当日レポート取得に使う予定のアカウントでサインインします。普段 M365 管理センターでお使いの「Exchange 管理者」アカウントがあれば、そちらでそのまま確認いただけます）
 
 ```powershell
-Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-Set-MgGraphOption -DisableLoginByWAM $true
-Connect-MgGraph -Scopes "Reports.Read.All" -NoWelcome -ContextScope Process
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null;
+Set-MgGraphOption -DisableLoginByWAM $true;
+Connect-MgGraph -Scopes "Reports.Read.All" -NoWelcome -ContextScope Process;
 if (Get-MgContext) {
-    $uri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
-    $r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage -SkipHttpErrorCheck
+    $uri = "https://graph.microsoft.com/v1.0/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')";
+    $r = Invoke-MgGraphRequest -Method GET -Uri $uri -OutputType HttpResponseMessage -SkipHttpErrorCheck;
     [int]$r.StatusCode
 }
 ```
@@ -94,10 +94,12 @@ if (Get-MgContext) {
 **【確認②：SharePoint 配置の確認】**（当日 SharePoint へのアップロードに使う予定のアカウント＝普段の一般ユーザーアカウント等でサインインします）
 
 ```powershell
-Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null
-Set-MgGraphOption -DisableLoginByWAM $true
-Connect-MgGraph -Scopes "Files.ReadWrite.All" -NoWelcome -ContextScope Process
-if (Get-MgContext) { (Get-MgContext).Scopes -contains "Files.ReadWrite.All" }
+Disconnect-MgGraph -ErrorAction SilentlyContinue | Out-Null;
+Set-MgGraphOption -DisableLoginByWAM $true;
+Connect-MgGraph -Scopes "Files.ReadWrite.All" -NoWelcome -ContextScope Process;
+if (Get-MgContext) {
+    (Get-MgContext).Scopes -contains "Files.ReadWrite.All"
+}
 ```
 
 | 結果 | 意味 |
