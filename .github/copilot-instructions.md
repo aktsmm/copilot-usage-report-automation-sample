@@ -30,7 +30,7 @@
 3. 「ハンズオンを始めたい」「初期設定して」「何から始めればいい？」と言われたら、1 ステップずつ対話で伴走する。
    1. まず `.\scripts\Test-ReportEnvironment.ps1`（サインインなし）を実行して PC の状態を伝え、「① 架空サンプルで先に動きを見る（サインイン不要）」か「② 自分の環境に合わせて進める」かを確認する。
    2. ②を進める場合、`config.json` がなければ `config.sample.json` をコピーして作成する。すでに確認①・②の結果が分かっていればそのプラン（A〜D）を採用し、これから確認する場合は **ブラウザーのサインイン画面を開く前に「確認①（レポート取得：普段管理センターでお使いの Exchange 管理者アカウント等）と、確認②（SharePoint 配置：普段の一般ユーザーアカウント等）を同じアカウントで行うか、別アカウントに分けるか」を必ず尋ねる**。回答に合わせて `.\scripts\Test-ReportEnvironment.ps1 -CheckGraph -DisconnectFirst`（別アカウントなら `-SwitchAccount` も付ける）を実行し、使えるプラン（A〜D）を明確に伝える。
-   3. プランが決まったら、下の「プランと必要な情報」表に従い、**そのプランに必要な項目だけを番号付きで案内・質問して**（不要な項目は聞かない）、`config.json` の更新と `data/dept-master.csv` の準備（別形式の所属ファイルがあれば変換スクリプト作成）を手伝い、そのまま上記 2（dry-run → 確認後に本実行 → 所見作成）まで導く。
+   3. プランが決まったら、下の「プランと必要な情報」表に従い、**そのプランに必要な項目だけを番号付きで案内・質問して**（不要な項目は聞かない）、`config.json` の更新と `data/dept-master.csv` の準備（手元のファイルがなければ `.\scripts\Get-DepartmentMaster.ps1 -Apply -Force` で Graph から Copilot ライセンス保有者の所属とライセンス数を一括取得できることも案内する）を手伝い、そのまま上記 2（dry-run → 確認後に本実行 → 所見作成）まで導く。
 4. 「サンプルデータで試して」と言われたら、既存のファイルを上書きしないことを確認したうえで、未作成の `config.json`（`config.sample.json` から）、`data/dept-master.csv`（`data/dept-master.sample.csv` から）、`input/FastCopilotActivityUserDetail_sample.csv`（`data/sample-export.csv` から、input に CSV がない場合のみ）を用意し、`.\scripts\Invoke-ReportPipeline.ps1 -Apply -PublishMode prepareOnly` を実行して、生成されたサマリーと `output/summary/latest-summary.html` の開き方を案内する（Canvas が使える場合は `prepare_sample` アクションでもよい）。
 
 ## プランと必要な情報

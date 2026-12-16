@@ -71,12 +71,12 @@ Copilot のチャットに読み込ませる情報（UPN、表示名、所属の
 > - 前回から急に伸びた部門があれば、その部門と考えられる理由の候補（推測と分かるように）
 > - 数値は表のとおりに書き、表にない数値は書かないこと
 
-## 8. ライセンス数の取得（任意）
+## 8. ライセンス数と所属一覧の一括取得（任意）
 
-> Microsoft Graph の `subscribedSkus` から、Microsoft 365 Copilot を含むライセンスの、購入数、割り当て済み、未割り当てを取得するスクリプトを、`scripts/` に追加して。サインインは `Common.psm1` の `Connect-ReportGraph` を使い、スコープは `LicenseAssignment.Read.All` だけにして。結果を表で表示して。
+> 手元に所属一覧のファイルがないので、`Get-DepartmentMaster.ps1` をまず -Apply なしで実行して確認し、問題なければ `-Apply -Force`（必要なら `-UseExistingConsent`）で `Microsoft_365_Copilot` 保有者の所属一覧とライセンス割り当て数を一括取得して。
 
-- 期待する結果: 管理センター（課金情報 > ライセンス）の「割り当て済み」「利用可能」と同じ数。
-- 注意: 複数の Copilot ライセンスがある環境では、SKU ごとの数を確認してください。
+- 期待する結果: 1 人ずつの API 呼び出しを行わずに `data/dept-master.csv` と `output/summary/license-summary.json`（購入数・割り当て済み・未割り当て）が作られ、`New-DepartmentSummary.ps1` のサマリー HTML にもライセンス表が載ります。
+- 注意: 複数の Copilot ライセンスがある環境では、`config.json` の `copilotSkuPartNumbers` または `-SkuPartNumber` で指定できます。
 - 参考: [subscribedSkus を一覧表示する](https://learn.microsoft.com/ja-jp/graph/api/subscribedsku-list)
 
 ## 9. 環境への合わせ込み

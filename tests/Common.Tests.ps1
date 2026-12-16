@@ -614,3 +614,46 @@ Describe 'Windows PowerShell 5.1 / PowerShell 7 互換ゲート' {
     }
 }
 
+Describe 'Get-DepartmentMaster（Graph からのライセンス集計・所属一覧一括取得）' -Skip:(-not $IsWindows) {
+    It '1 人ずつの API 呼び出しを行わずページング一括取得で所属一覧とライセンス集計を作成し、サマリー HTML にも反映する' {
+        $ws = New-ScriptWorkspace
+        $masterOut = Join-Path $ws.Work 'graph-master.csv'
+        $cfg = Get-Content -LiteralPath $ws.Config -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cfg | Add-Member -NotePropertyName masterPath -NotePropertyValue $masterOut -Force
+        $cfg | Add-Member -NotePropertyName masterSourceMode -NotePropertyValue 'graph' -Force
+        $cfg | Add-Member -NotePropertyName emptyDepartmentLabel -NotePropertyValue '未設定' -Force
+        [IO.File]::WriteAllText($ws.Config, ($cfg | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+
+        Mock Connect-MgGraph { } -ModuleName Common
+        Mock Get-MgContext { [pscustomobject]@{ TenantId = 't'; Scopes = @('Directory.Read.All') } } -ModuleName Common
+        Mock Invoke-MgGraphRequest {
+            $bodyText = if ($Uri -match '/subscribedSkus') {
+                '{"value":[{"skuId":"6fd2c87f-b296-42f0-b197-1e91e994b900","skuPartNumber":"Microsoft_365_Copilot","capabilityStatus":"Enabled","consumedUnits":8,"prepaidUnits":{"enabled":10,"suspended":0,"warning":0}}]}'
+            } elseif ($Uri -match 'page=2') {
+                '{"value":[{"userPrincipalName":"user04@contoso.example","department":"Sales"},{"userPrincipalName":"user05@contoso.example","department":"Engineering"},{"userPrincipalName":"user06@contoso.example","department":"Engineering"},{"userPrincipalName":"user07@contoso.example","department":""}]}'
+            } else {
+                '{"@odata.nextLink":"https://graph.microsoft.com/v1.0/users?page=2","value":[{"userPrincipalName":"user01@contoso.example","department":"Sales"},{"userPrincipalName":"user02@contoso.example","department":"Sales"},{"userPrincipalName":"user03@contoso.example","department":"Sales"}]}'
+            }
+            $resp = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
+            $resp.Content = [Net.Http.StringContent]::new($bodyText, [Text.Encoding]::UTF8, 'application/json')
+            return $resp
+        } -ModuleName Common
+
+        $pipeline = Join-Path $script:Root 'scripts/Invoke-ReportPipeline.ps1'
+        $run = & $pipeline -ConfigPath $ws.Config -Apply -UseExistingConsent 6>$null
+        $run.State | Should -Be 'Succeeded'
+        $run.CountsMatch | Should -BeTrue
+        $run.PublicRows | Should -Be 7
+        Should -Invoke Invoke-MgGraphRequest -ModuleName Common -Times 3 -Exactly
+        $licJson = Get-Content -LiteralPath (Join-Path $ws.Out 'summary/license-summary.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $licJson.Skus[0].EnabledUnits | Should -Be 10
+        $licJson.Skus[0].ConsumedUnits | Should -Be 8
+        $licJson.Skus[0].AvailableUnits | Should -Be 2
+        $licJson.Skus[0].AssignmentRatePercent | Should -Be 80
+        $html = Get-Content -LiteralPath (Join-Path $ws.Out 'summary/latest-summary.html') -Raw -Encoding UTF8
+        $html | Should -Match 'ライセンスの割り当て状況'
+        $html | Should -Match 'Microsoft_365_Copilot'
+    }
+}
+
+

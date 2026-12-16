@@ -31,7 +31,7 @@ function Assert-True {
 
 # 1. 全 PowerShell ファイルの UTF-8 BOM と構文パース検査
 $psFiles = @(Get-ChildItem -LiteralPath $repoRoot -Recurse -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') })
-Assert-True ($psFiles.Count -ge 8) '対象 PowerShell ファイル数の確認'
+Assert-True ($psFiles.Count -ge 9) '対象 PowerShell ファイル数の確認'
 foreach ($file in $psFiles) {
     $bytes = [IO.File]::ReadAllBytes($file.FullName)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
@@ -116,6 +116,42 @@ try {
     }
     [IO.File]::WriteAllText((Join-Path $tempRoot 'config.json'), ($configObj | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     $configPath = Join-Path $tempRoot 'config.json'
+
+    $dryMaster = & (Join-Path $repoRoot 'scripts\Get-DepartmentMaster.ps1') -ConfigPath $configPath 6>$null
+    Assert-True ($dryMaster.State -eq 'DryRun') 'Get-DepartmentMaster.ps1 の dry-run が成功すること'
+
+    # Graph モックによる Get-DepartmentMaster.ps1 本実行の検証（PS 5.1 / PS 7 共通）
+    if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Net.Http }
+    $mockMasterPath = Join-Path $tempRoot 'data\graph-fetched-master.csv'
+    $global:MockGraphCalls = 0
+    Set-Item -Path 'function:global:Connect-MgGraph' -Value { param($Scopes, $TenantId, [switch]$NoWelcome) }
+    Set-Item -Path 'function:global:Get-MgContext' -Value { [pscustomobject]@{ TenantId = ''; Scopes = @('Directory.Read.All') } }
+    Set-Item -Path 'function:global:Set-MgGraphOption' -Value { param([bool]$DisableLoginByWAM) }
+    Set-Item -Path 'function:global:Disconnect-MgGraph' -Value { }
+    Set-Item -Path 'function:global:Invoke-MgGraphRequest' -Value {
+        param($Method, $Uri, $OutputType, [switch]$SkipHttpErrorCheck)
+        $global:MockGraphCalls++
+        $jsonBody = if ($Uri -match '/subscribedSkus') {
+            '{"value":[{"skuId":"6fd2c87f-b296-42f0-b197-1e91e994b900","skuPartNumber":"Microsoft_365_Copilot","capabilityStatus":"Enabled","consumedUnits":12,"prepaidUnits":{"enabled":15,"suspended":0,"warning":0}}]}'
+        } else {
+            '{"value":[{"userPrincipalName":"user01@contoso.example","department":"営業第一本部"},{"userPrincipalName":"user02@contoso.example","department":"営業第一本部"},{"userPrincipalName":"user03@contoso.example","department":""}]}'
+        }
+        $msg = [Net.Http.HttpResponseMessage]::new([Net.HttpStatusCode]::OK)
+        $msg.Content = [Net.Http.StringContent]::new($jsonBody, [Text.Encoding]::UTF8, 'application/json')
+        return $msg
+    }
+    try {
+        $fetchedMaster = & (Join-Path $repoRoot 'scripts\Get-DepartmentMaster.ps1') -ConfigPath $configPath -OutputPath $mockMasterPath -EmptyDepartmentLabel '未設定' -UseExistingConsent -Apply -Force 6>$null
+        Assert-True ($fetchedMaster.State -eq 'Succeeded' -and $fetchedMaster.UserCount -eq 3 -and $global:MockGraphCalls -eq 2) 'Get-DepartmentMaster.ps1 が 1 人ずつの呼び出しなしで一括取得できること'
+        Assert-True (Test-Path -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.json') -PathType Leaf) 'license-summary.json が作成されること'
+        Remove-Item -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.json') -Force
+        Remove-Item -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.md') -Force
+    } finally {
+        Remove-Variable -Name MockGraphCalls -Scope Global -ErrorAction SilentlyContinue
+        foreach ($fn in @('Connect-MgGraph', 'Get-MgContext', 'Set-MgGraphOption', 'Disconnect-MgGraph', 'Invoke-MgGraphRequest')) {
+            if (Test-Path "function:global:$fn") { Remove-Item "function:global:$fn" -Force }
+        }
+    }
 
     $diag = & (Join-Path $repoRoot 'scripts\Test-ReportEnvironment.ps1') -ConfigPath $configPath 6>$null
     $psCheck = @($diag.Checks | Where-Object { $_.Name -eq 'PowerShell のバージョン' })[0]

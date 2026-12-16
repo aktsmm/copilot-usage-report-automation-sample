@@ -73,10 +73,30 @@ $small = @($stats | Where-Object { $_.Users -lt $config.MinUsers })
 $surge = @()
 if ($null -ne $previous) { $surge = @(Get-DepartmentSurge -Current $stats -Previous @($previous.Departments) -MinUsers $config.MinUsers) }
 
+$licenseSummaryPath = Join-Path $OutputDirectory 'license-summary.json'
+$licenseInfo = $null
+if (Test-Path -LiteralPath $licenseSummaryPath -PathType Leaf) {
+    try {
+        $licenseInfo = Get-Content -LiteralPath $licenseSummaryPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    } catch {
+        $licenseInfo = $null
+    }
+}
+
 $lines = [Collections.Generic.List[string]]::new()
 $lines.Add("# 部門別の利用状況サマリー（$($refresh.ToString('yyyy-MM-dd')) 時点、直近 28 日）")
 $lines.Add('')
 $lines.Add("集計は、部門別の公開用 CSV から作っています。個人の情報は含みません。利用者が $($config.MinUsers) 人に満たない部門は、順位に含めません。")
+if ($null -ne $licenseInfo -and @($licenseInfo.Skus).Count -gt 0) {
+    $lines.Add('')
+    $lines.Add('## ライセンスの割り当て状況')
+    $lines.Add('')
+    $lines.Add('| ライセンス（SKU） | 有効数 | 割り当て済み | 未割り当て | 割り当て率 |')
+    $lines.Add('| --- | --- | --- | --- | --- |')
+    foreach ($ls in @($licenseInfo.Skus)) {
+        $lines.Add("| $($ls.SkuPartNumber) | $($ls.EnabledUnits) | $($ls.ConsumedUnits) | $($ls.AvailableUnits) | $($ls.AssignmentRatePercent)% |")
+    }
+}
 $lines.Add('')
 $lines.Add('## 利用部門の上位 3（プロンプト数）')
 $lines.Add('')
@@ -130,6 +150,13 @@ $html = [Text.StringBuilder]::new()
 [void]$html.AppendLine("<title>部門別の利用状況サマリー（$stamp）</title>")
 [void]$html.AppendLine('<style>body{font-family:"Yu Gothic UI","Meiryo",sans-serif;margin:2rem auto;max-width:960px;color:#1b1b1b;padding:0 1rem}table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}th,td{border:1px solid #c8c8c8;padding:.4rem .6rem;text-align:left}th{background:#f0f4fa}td.n{text-align:right}.cards{display:flex;gap:1rem;flex-wrap:wrap}.card{border:1px solid #c8c8c8;border-radius:8px;padding:.8rem 1rem;min-width:200px;background:#fafcff}.card b{font-size:1.3rem}.note{color:#555;font-size:.9rem}</style></head><body>')
 [void]$html.AppendLine("<h1>部門別の利用状況サマリー</h1><p class=""note"">$stamp 時点、直近 28 日。部門別の公開用 CSV から作成。個人の情報は含みません。利用者が $($config.MinUsers) 人に満たない部門は、順位と比較に含めません。</p>")
+if ($null -ne $licenseInfo -and @($licenseInfo.Skus).Count -gt 0) {
+    [void]$html.AppendLine('<h2>ライセンスの割り当て状況</h2><table><tr><th>ライセンス（SKU）</th><th>有効数</th><th>割り当て済み</th><th>未割り当て</th><th>割り当て率</th></tr>')
+    foreach ($ls in @($licenseInfo.Skus)) {
+        [void]$html.AppendLine("<tr><td>$(& $encode $ls.SkuPartNumber)</td><td class=""n"">$($ls.EnabledUnits)</td><td class=""n"">$($ls.ConsumedUnits)</td><td class=""n"">$($ls.AvailableUnits)</td><td class=""n"">$($ls.AssignmentRatePercent)%</td></tr>")
+    }
+    [void]$html.AppendLine('</table>')
+}
 [void]$html.AppendLine('<h2>利用部門の上位 3</h2><div class="cards">')
 for ($i = 0; $i -lt $ranking.Count; $i++) {
     $r = $ranking[$i]

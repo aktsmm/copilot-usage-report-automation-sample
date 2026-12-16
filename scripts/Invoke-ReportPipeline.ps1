@@ -23,6 +23,8 @@ param(
     [ValidateSet('auto', 'graph', 'localCsv')][string]$SourceMode,
     [ValidateSet('auto', 'graph', 'localFolder', 'prepareOnly')][string]$PublishMode,
     [string]$InputCsvPath,
+    [switch]$RefreshMasterFromGraph,
+    [switch]$UseExistingConsent,
     [switch]$DisconnectFirst,
     [string]$ConfigPath,
     [string]$MasterPath
@@ -74,14 +76,24 @@ try {
     $summaryDirectory = Join-Path $config.DataDirectory 'summary'
     $runPath = Join-Path $summaryDirectory 'latest-run.json'
 
+    $useGraphMaster = [bool]($RefreshMasterFromGraph -or ($config.MasterSourceMode -eq 'graph' -and -not $MasterPath))
+    $didDisconnect = $false
+
     # Step 1
     $currentStep = 1
     $stepWatch = [Diagnostics.Stopwatch]::StartNew()
     $inputPath = $source.InputPath
+    if ($useGraphMaster -and $Apply) {
+        $masterArgs = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]$DisconnectFirst; UseExistingConsent = [bool]$UseExistingConsent } + $childCommon
+        if ($MasterPath) { $masterArgs.OutputPath = $MasterPath }
+        $masterResult = & (Join-Path $PSScriptRoot 'Get-DepartmentMaster.ps1') @masterArgs
+        $run['Licenses'] = @($masterResult.Skus)
+        $didDisconnect = $true
+    }
     if ($source.Mode -eq 'graph') {
         if ($Apply) {
             Write-Host '##STEP 1/4 start Graph からレポートを取得'
-            $fetch = @{ Apply = $true; Force = $true; DisconnectFirst = $DisconnectFirst } + $childCommon
+            $fetch = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]($DisconnectFirst -and -not $didDisconnect) } + $childCommon
             [void](& (Join-Path $PSScriptRoot 'Get-CopilotReport.ps1') @fetch)
             Write-Step 1 'done' 'Graph からレポートを取得' $stepWatch.Elapsed.TotalSeconds
         } else {
@@ -95,7 +107,8 @@ try {
         $run.InputFile = $file.Name
     } elseif (Test-Path -LiteralPath $inputPath) { $run.InputFile = Split-Path -Leaf $inputPath }
 
-    $canValidate = Test-Path -LiteralPath $inputPath -PathType Leaf
+    $effectiveMasterPath = if ($MasterPath) { $MasterPath } else { $config.MasterPath }
+    $canValidate = (Test-Path -LiteralPath $inputPath -PathType Leaf) -and ($Apply -or -not $useGraphMaster -or (Test-Path -LiteralPath $effectiveMasterPath -PathType Leaf))
     if (-not $canValidate) {
         Write-Step 2 'skipped' '部門別出力と公開前の検査（取得済みのファイルがないため、dry-run では省略）'
         Write-Step 3 'skipped' '配置'

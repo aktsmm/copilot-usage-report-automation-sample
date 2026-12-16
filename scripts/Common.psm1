@@ -158,6 +158,14 @@ function ConvertTo-PublishMode {
     }
 }
 
+function ConvertTo-MasterSourceMode {
+    param([string]$Value)
+    switch ($Value.Trim().ToLowerInvariant()) {
+        'localcsv' { 'localCsv' } 'graph' { 'graph' }
+        default { throw 'masterSourceMode は、localCsv または graph にしてください。' }
+    }
+}
+
 function Get-ReportConfig {
     [CmdletBinding()]
     param([string]$Path)
@@ -167,18 +175,33 @@ function Get-ReportConfig {
     }
     $raw = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json
     $get = { param($name, $default) $p = $raw.PSObject.Properties[$name]; if ($null -ne $p -and $null -ne $p.Value -and "$($p.Value)" -ne '') { $p.Value } else { $default } }
+    $getArray = {
+        param($name, [string[]]$default)
+        $p = $raw.PSObject.Properties[$name]
+        if ($null -eq $p -or $null -eq $p.Value) { return , $default }
+        return , [string[]]@($p.Value | ForEach-Object { [string]$_ } | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    }
     $tenantId = [string](& $get 'tenantId' '')
     if ($tenantId -eq '00000000-0000-0000-0000-000000000000') { $tenantId = '' }
     $minUsers = [int](& $get 'minUsers' 3)
     if ($minUsers -lt 1) { throw 'minUsers は 1 以上にしてください。' }
     $sourceMode = ConvertTo-SourceMode ([string](& $get 'sourceMode' 'auto'))
     $publishMode = ConvertTo-PublishMode ([string](& $get 'publishMode' 'auto'))
+    $masterSourceMode = ConvertTo-MasterSourceMode ([string](& $get 'masterSourceMode' 'localCsv'))
     $localDirectory = ([string](& $get 'localPublishDirectory' '')).Trim()
     if ($localDirectory) { $localDirectory = Resolve-RepoPath $localDirectory }
+    $emptyDeptLabel = ([string](& $get 'emptyDepartmentLabel' '')).Trim()
+    if ($emptyDeptLabel -match '[@<>:"/\\|?*\x00-\x1f]') {
+        throw 'emptyDepartmentLabel に使えない文字が含まれています。'
+    }
     [pscustomobject]@{
         TenantId     = $tenantId
         SiteUrl      = [string](& $get 'siteUrl' '')
-        UploadScopes = @(& $get 'uploadScopes' @('Files.ReadWrite.All'))
+        UploadScopes = @(& $getArray 'uploadScopes' @('Files.ReadWrite.All'))
+        DirectoryScopes = @(& $getArray 'directoryScopes' @('User.Read.All', 'LicenseAssignment.Read.All'))
+        CopilotSkuPartNumbers = @(& $getArray 'copilotSkuPartNumbers' @('Microsoft_365_Copilot'))
+        EmptyDepartmentLabel = $emptyDeptLabel
+        MasterSourceMode = $masterSourceMode
         DataDirectory = Resolve-RepoPath ([string](& $get 'dataDirectory' './output'))
         MasterPath   = Resolve-RepoPath ([string](& $get 'masterPath' './data/dept-master.csv'))
         MinUsers     = $minUsers
@@ -265,14 +288,30 @@ function Get-PublicHeaders {
     @(@($Columns.name) | Where-Object { $_ -cnotin @('Display Name', 'User Principal Name') }) + @('Department', 'Anonymous ID')
 }
 
+function Test-GraphScopeSatisfied {
+    param([string]$RequestedScope, [string[]]$GrantedScopes)
+    if ($GrantedScopes -contains $RequestedScope) { return $true }
+    switch ($RequestedScope) {
+        'User.Read.All' { return [bool]($GrantedScopes | Where-Object { $_ -in @('User.ReadWrite.All', 'Directory.Read.All', 'Directory.ReadWrite.All') }) }
+        'LicenseAssignment.Read.All' { return [bool]($GrantedScopes | Where-Object { $_ -in @('LicenseAssignment.ReadWrite.All', 'Organization.Read.All', 'Organization.ReadWrite.All', 'Directory.Read.All', 'Directory.ReadWrite.All') }) }
+        default { return $false }
+    }
+}
+
 function Connect-ReportGraph {
     <#
     .SYNOPSIS
     実行者本人のブラウザーサインインで Microsoft Graph に接続し、必要なスコープが付いていることを確認する。
     -DisconnectFirst で、既存の接続（トークン）を捨ててからサインインする（取得と配置で、アカウントを切り替えるとき）。
+    -UseExistingConsent を付けると、-Scopes を指定せず既に同意済みのスコープでサインインする。
     #>
     [CmdletBinding()]
-    param([Parameter(Mandatory)]$Config, [Parameter(Mandatory)][string[]]$Scopes, [switch]$DisconnectFirst)
+    param(
+        [Parameter(Mandatory)]$Config,
+        [AllowEmptyCollection()][string[]]$Scopes = @(),
+        [switch]$DisconnectFirst,
+        [switch]$UseExistingConsent
+    )
     if (-not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
         throw 'Microsoft Graph PowerShell SDK がありません。Install-Module Microsoft.Graph.Authentication -Scope CurrentUser を実行してください。'
     }
@@ -283,7 +322,11 @@ function Connect-ReportGraph {
     if ($null -ne $wam -and $wam.Value -and (Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue)) {
         try { Set-MgGraphOption -DisableLoginByWAM $true -ErrorAction Stop } catch { Write-Verbose 'WAM の無効化は、この SDK のバージョンでは使えません。' }
     }
-    $connect = @{ Scopes = $Scopes; NoWelcome = $true; ErrorAction = 'Stop' }
+    $effectiveScopes = @($Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $connect = @{ NoWelcome = $true; ErrorAction = 'Stop' }
+    if (-not $UseExistingConsent -and $effectiveScopes.Count -gt 0) {
+        $connect.Scopes = $effectiveScopes
+    }
     if ($Config.TenantId) { $connect.TenantId = $Config.TenantId }
     try { Connect-MgGraph @connect | Out-Null }
     catch {
@@ -293,9 +336,12 @@ function Connect-ReportGraph {
     if ($Config.TenantId -and $context.TenantId -ne $Config.TenantId) {
         throw '接続したテナントが、config.json の tenantId と一致しません。'
     }
-    $missing = @($Scopes | Where-Object { $_ -notin @($context.Scopes) })
-    if ($missing.Count -gt 0) {
-        throw ("必要なスコープが付いていません: {0}。管理者の同意が必要な可能性があります（手順書の「管理者が同意する」を参照）。" -f ($missing -join ', '))
+    if (-not $UseExistingConsent -and $effectiveScopes.Count -gt 0) {
+        $granted = @($context.Scopes)
+        $missing = @($effectiveScopes | Where-Object { -not (Test-GraphScopeSatisfied -RequestedScope $_ -GrantedScopes $granted) })
+        if ($missing.Count -gt 0) {
+            throw ("必要なスコープが付いていません: {0}。管理者の同意が必要な可能性があります（手順書の「管理者が同意する」を参照）。" -f ($missing -join ', '))
+        }
     }
     $context
 }

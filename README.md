@@ -22,8 +22,9 @@ VS Code でこのフォルダーを開いたら、まずは **GitHub Copilot の
 
 | 工程 | スクリプト | 内容 |
 | --- | --- | --- |
-| 全体 | `scripts/Invoke-ReportPipeline.ps1` | 工程 1〜4 を、1 コマンドで実行する（既定は dry-run、`-Apply` で本実行）。個人情報を含まない実行結果を `output/summary/latest-run.json` に残す |
+| 全体 | `scripts/Invoke-ReportPipeline.ps1` | 工程 1〜4 を、1 コマンドで実行する（既定は dry-run、`-Apply` で本実行、`-RefreshMasterFromGraph` で所属一覧とライセンス数も同時更新）。個人情報を含まない実行結果を `output/summary/latest-run.json` に残す |
 | 診断 | `scripts/Test-ReportEnvironment.ps1` | 実行環境と権限（確認①②）を診断し、使えるプラン（A〜D）を示す |
+| 0（任意） | `scripts/Get-DepartmentMaster.ps1` | Microsoft Graph（`subscribedSkus` / `users`）から、Copilot ライセンスの購入・割当数と、ライセンス保有者の所属一覧（`data/dept-master.csv`）をページング一括取得する（1 人ずつの API 呼び出しはしない） |
 | 1 | `scripts/Get-CopilotReport.ps1` | 直近 28 日のレポート（Graph v1.0）を取得し、現行の管理センターの CSV と同じ 20 列・列順で保存する |
 | 2・3 | `scripts/Publish-DepartmentReports.ps1` | 所属の一覧（UPN と部門）と突合し、部門別の公開用 CSV と、隔離 CSV を作る。公開前の検査を通ったものだけを、配置する |
 | 4 | `scripts/New-DepartmentSummary.ps1` | 部門別の CSV から、利用部門の上位 3 と、前回から急に伸びた部門の、簡易なサマリー（Markdown と、サーバー不要の単一 HTML）を作る |
@@ -151,9 +152,20 @@ Invoke-Pester ./tests                      # PowerShell 7（Pester 5.5 以上）
    | `disableWam` | Windows の WAM（既存のサインインの引き継ぎ）を使わず、ブラウザーでサインインする。既定は `true` |
    | `dataDirectory` | 保存先。既定は `./output` |
    | `masterPath` | 所属の一覧。既定は `./data/dept-master.csv` |
+   | `masterSourceMode` | 所属一覧の取得元。`localCsv`（既定。手元の CSV を使う）または `graph`（本実行時に Graph からライセンス保有者の所属一覧とライセンス数を一括取得する） |
+   | `copilotSkuPartNumbers` | `masterSourceMode` が `graph`（または `Get-DepartmentMaster.ps1`）のときに絞り込むライセンス名。既定は `["Microsoft_365_Copilot"]` |
+   | `emptyDepartmentLabel` | Graph から取得した所属（`Department`）が空欄のユーザーに付ける部門名。既定は `""`（空のまま出力し、公開前検査で隔離側に回す。`"未設定"` や `"Not Found"` などを指定すると、その部門名として出力できる） |
    | `minUsers` | 利用者がこの人数に満たない部門は、サマリーの順位と比較から除く。既定は 3 |
 
-2. 所属の一覧 `data/dept-master.csv` を用意します（`data/dept-master.sample.csv` を参考に、列は `UserPrincipalName` と `Department` の 2 つ。`UPN`、`メールアドレス`、`部門`、`所属` などの列名も使えます）。整った形でなくてよく、GitHub Copilot に作らせることもできます。部門名の表記（大文字小文字）は、出力の `Department` 列と部門フォルダー名に、そのまま使います（突合だけ、大文字小文字を区別しません）。
+2. 所属の一覧 `data/dept-master.csv` を用意します。
+   - **Entra ID（Microsoft Graph）からライセンス保有者の所属とライセンス数を一括取得する場合**（手元に一覧ファイルがない場合）:
+     ```powershell
+     .\scripts\Get-DepartmentMaster.ps1 -Apply -Force
+     # 既にテナントで同意済みのスコープ（引数なし Connect-MgGraph と同等）を使う場合:
+     .\scripts\Get-DepartmentMaster.ps1 -Apply -Force -UseExistingConsent
+     ```
+     あわせて `output/summary/license-summary.json`（有効数・割り当て済み・未割り当て）も保存され、サマリー HTML にも自動で表示されます。`config.json` の `masterSourceMode` を `"graph"` にすると、`Invoke-ReportPipeline.ps1 -Apply` の中で毎回自動更新できます。
+   - **手元のファイルから用意する場合**: `data/dept-master.sample.csv` を参考に、列は `UserPrincipalName` と `Department` の 2 つにします（`UPN`、`メールアドレス`、`部門`、`所属` などの列名も使えます）。整った形でなくてよく、GitHub Copilot に作らせることもできます。部門名の表記（大文字小文字）は、出力の `Department` 列と部門フォルダー名に、そのまま使います（突合だけ、大文字小文字を区別しません）。
 
 3. 診断します（任意）。
 

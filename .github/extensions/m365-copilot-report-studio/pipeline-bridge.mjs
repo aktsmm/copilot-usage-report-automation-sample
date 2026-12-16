@@ -13,11 +13,14 @@ export class BridgeError extends Error {
 
 const SOURCE_MODES = ["auto", "graph", "localCsv"];
 const PUBLISH_MODES = ["auto", "graph", "localFolder", "prepareOnly"];
+const MASTER_SOURCE_MODES = ["localCsv", "graph"];
 const EMAIL_PATTERN = /[^\s"'<>]+@[^\s"'<>]+/g;
 const SUMMARY_NAME = /^department-summary-\d{4}-\d{2}-\d{2}\.(md|html)$/;
 const DEFAULT_CONFIG = {
     sourceMode: "auto",
     publishMode: "auto",
+    masterSourceMode: "localCsv",
+    emptyDepartmentLabel: "",
     siteUrl: "",
     localPublishDirectory: "",
     minUsers: 3,
@@ -27,6 +30,10 @@ const DEFAULT_CONFIG = {
 const CONFIG_VALIDATORS = {
     sourceMode: (v) => SOURCE_MODES.includes(v) || "sourceMode は、auto、graph、localCsv のどれかにしてください。",
     publishMode: (v) => PUBLISH_MODES.includes(v) || "publishMode は、auto、graph、localFolder、prepareOnly のどれかにしてください。",
+    masterSourceMode: (v) => MASTER_SOURCE_MODES.includes(v) || "masterSourceMode は、localCsv または graph にしてください。",
+    emptyDepartmentLabel: (v) =>
+        typeof v === "string" && v.length <= 60 && !/[@<>:"/\\|?*\x00-\x1f]/.test(v) ||
+        "emptyDepartmentLabel に使えない文字が含まれています。",
     siteUrl: (v) =>
         typeof v === "string" && v.length <= 300 && (v === "" || /^https:\/\/[A-Za-z0-9.-]+(\/[^\s"'<>\\^`{|}\x00-\x1f]*)?$/.test(v)) ||
         "siteUrl は、https で始まる SharePoint サイトの URL にしてください（空にもできます）。",
