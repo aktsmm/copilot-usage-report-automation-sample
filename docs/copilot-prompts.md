@@ -85,7 +85,7 @@ Copilot のチャットに読み込ませる情報（UPN、表示名、所属の
 
 > 部門名の表記ゆれ（`<例>`）を、同じ部門として扱うように、所属の一覧の読み込みを直して。
 
-- 変更したら、`Invoke-Pester ./tests` を実行して、通ることを確認します。
+- 変更したら、PowerShell 7（Pester 5.5 以上）では `Invoke-Pester ./tests`、Windows PowerShell 5.1 では `.\tests\Invoke-Ps51Verification.ps1` を実行して、通ることを確認します（`.ps1` / `.psm1` は UTF-8 BOM 付きで保存します）。
 
 ## 10. 困ったとき
 

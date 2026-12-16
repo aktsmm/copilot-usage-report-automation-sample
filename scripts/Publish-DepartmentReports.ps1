@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 所属の一覧と突合して部門別の公開用 CSV を作り、検査のうえ SharePoint へ配置する。
@@ -91,7 +91,9 @@ function Get-ReportChildren {
     $next = $Path + '/children?$select=id,name,folder,file,parentReference&$top=200'
     while ($next) {
         $response = Invoke-PublishGraph $next
-        foreach ($item in $response.Json.value) { $items.Add($item) }
+        foreach ($item in @($response.Json['value'])) {
+            if ($null -ne $item) { $items.Add($item) }
+        }
         $next = $response.Json['@odata.nextLink']
     }
     $items.ToArray()
@@ -108,12 +110,12 @@ try {
     if (Test-Path -LiteralPath $saltPath -PathType Leaf) {
         $saltBytes = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($saltPath), $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
     } elseif ($Apply) {
-        $saltBytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+        $saltBytes = New-RandomBytes -Length 32
         $protected = [Security.Cryptography.ProtectedData]::Protect($saltBytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser)
         $stream = [IO.File]::Open($saltPath, 'CreateNew', 'Write', 'None')
-        try { $stream.Write($protected) } finally { $stream.Dispose() }
+        try { $stream.Write($protected, 0, $protected.Length) } finally { $stream.Dispose() }
     } else {
-        $saltBytes = [Security.Cryptography.RandomNumberGenerator]::GetBytes(32)   # 検査だけの一時的な塩（保存しない）
+        $saltBytes = New-RandomBytes -Length 32   # 検査だけの一時的な塩（保存しない）
     }
     if ($saltBytes.Length -ne 32) { throw '保存されている塩の長さが正しくありません。' }
     $salt = [Convert]::ToBase64String($saltBytes)
@@ -140,7 +142,7 @@ try {
         $files.Add([pscustomobject]@{
             Department = $department; Rows = $lines.Count; Bytes = $bytes
             Path = Join-Path (Join-Path $publicDirectory $department) $FileName
-            Hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+            Hash = Get-Sha256Hex -Bytes $bytes
         })
     }
     $summary.Departments = @($files | Select-Object Department, Rows)
@@ -200,16 +202,16 @@ try {
     $script:SelectedSiteId = ''
     $lookup = Invoke-ReportGraphRequest -Uri ($siteRef + '?$select=id,webUrl')
     if ($lookup.Status -ne 200) { throw "配置先のサイトを取得できません（HTTP $($lookup.Status)）。サイトへの付与（Sites.Selected の場合）と、書き込み権限を確認してください。" }
-    if ($lookup.Json.webUrl.TrimEnd('/') -ine $config.SiteUrl.TrimEnd('/')) { throw '取得したサイトが、config.json の siteUrl と一致しません。' }
-    $script:SelectedSiteId = [string]$lookup.Json.id
+    if (([string]$lookup.Json['webUrl']).TrimEnd('/') -ine $config.SiteUrl.TrimEnd('/')) { throw '取得したサイトが、config.json の siteUrl と一致しません。' }
+    $script:SelectedSiteId = [string]$lookup.Json['id']
     $siteBase = '/sites/' + [uri]::EscapeDataString($script:SelectedSiteId)
     $drive = (Invoke-PublishGraph ($siteBase + '/drive?$select=id,webUrl')).Json
-    if (-not $drive.id) { throw '配置先のサイトに、既定のドキュメント ライブラリがありません。' }
+    if (-not $drive['id']) { throw '配置先のサイトに、既定のドキュメント ライブラリがありません。' }
     $driveBase = $siteBase + '/drive'
     $rootItems = @(Get-ReportChildren ($driveBase + '/root'))
     $targets = [Collections.Generic.List[object]]::new()
     foreach ($file in $files) {
-        $found = @($rootItems | Where-Object { $_.name -ieq $file.Department })
+        $found = @($rootItems | Where-Object { $_['name'] -ieq $file.Department })
         if ($found.Count -gt 1 -or ($found.Count -eq 1 -and -not $found[0].ContainsKey('folder'))) {
             throw '部門フォルダーが、複数あるか、フォルダーではありません。'
         }
@@ -223,26 +225,27 @@ try {
             $target.Folder = (Invoke-PublishGraph ($driveBase + '/root/children') 'POST' `
                 -Body @{ name = $file.Department; folder = @{}; '@microsoft.graph.conflictBehavior' = 'fail' } -Expected @(201)).Json
         }
-        $folderBase = $driveBase + '/items/' + [uri]::EscapeDataString($target.Folder.id)
-        $existing = @(Get-ReportChildren $folderBase | Where-Object { $_.name -ieq $FileName })
+        $folderBase = $driveBase + '/items/' + [uri]::EscapeDataString([string]$target.Folder['id'])
+        $existing = @(Get-ReportChildren $folderBase | Where-Object { $_['name'] -ieq $FileName })
         if ($existing.Count -gt 1 -or ($existing.Count -eq 1 -and -not $existing[0].ContainsKey('file'))) {
             throw '固定名の CSV が、複数あるか、ファイルではありません。'
         }
-        if ((Get-FileHash -LiteralPath $file.Path -Algorithm SHA256).Hash -cne $file.Hash) { throw '検査のあとに、公開用 CSV が変更されました。' }
+        if ((Get-FileSha256Hex -LiteralPath $file.Path) -cne $file.Hash) { throw '検査のあとに、公開用 CSV が変更されました。' }
         # 固定名で、既存の ID に上書きする。同じ入力で再実行しても、ファイル数は増えない。
-        $contentPath = if ($existing.Count -eq 1) { $driveBase + '/items/' + [uri]::EscapeDataString($existing[0].id) + '/content' }
+        $contentPath = if ($existing.Count -eq 1) { $driveBase + '/items/' + [uri]::EscapeDataString([string]$existing[0]['id']) + '/content' }
                        else { $folderBase + ':/' + $FileName + ':/content' }
         $uploaded = (Invoke-PublishGraph $contentPath 'PUT' -InputFilePath $file.Path -ContentType 'text/csv' -Expected @(200, 201)).Json
-        $summary.Uploads += [pscustomobject][ordered]@{ Department = $file.Department; Rows = $file.Rows; Status = 'UploadedUnverified'; ItemId = $uploaded.id; Replaced = ($existing.Count -eq 1) }
+        $uploadedId = [string]$uploaded['id']
+        $summary.Uploads += [pscustomobject][ordered]@{ Department = $file.Department; Rows = $file.Rows; Status = 'UploadedUnverified'; ItemId = $uploadedId; Replaced = ($existing.Count -eq 1) }
         [IO.File]::WriteAllText($summaryPath, ($summary | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
-        $published = @(Get-ReportChildren $folderBase | Where-Object { $_.name -ieq $FileName })
-        if ($published.Count -ne 1 -or $published[0].id -cne $uploaded.id -or ($existing.Count -eq 1 -and $uploaded.id -cne $existing[0].id)) {
+        $published = @(Get-ReportChildren $folderBase | Where-Object { $_['name'] -ieq $FileName })
+        if ($published.Count -ne 1 -or [string]$published[0]['id'] -cne $uploadedId -or ($existing.Count -eq 1 -and $uploadedId -cne [string]$existing[0]['id'])) {
             throw '配置後の確認に失敗しました（ファイルが 1 件でないか、ID が変わりました）。'
         }
         $download = Join-Path $privateDirectory ('.remote-verify-' + [guid]::NewGuid().ToString('N') + '.tmp')
         try {
-            Invoke-MgGraphRequest -Method GET -Uri ("https://graph.microsoft.com/v1.0$driveBase/items/" + [uri]::EscapeDataString($uploaded.id) + '/content') -OutputFilePath $download
-            if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -cne $file.Hash) { throw '配置した内容が、検査済みの CSV と一致しません。' }
+            Invoke-MgGraphRequest -Method GET -Uri ("https://graph.microsoft.com/v1.0$driveBase/items/" + [uri]::EscapeDataString($uploadedId) + '/content') -OutputFilePath $download
+            if ((Get-FileSha256Hex -LiteralPath $download) -cne $file.Hash) { throw '配置した内容が、検査済みの CSV と一致しません。' }
         } finally { if (Test-Path -LiteralPath $download) { Remove-Item -LiteralPath $download } }
         $summary.Uploads[-1].Status = 'Verified'
     }

@@ -55,9 +55,9 @@ Canvas が使えない環境では、②か③で、同じ処理を実行でき�
 
 ## 前提
 
-- Windows、PowerShell 7.2 以上（匿名 ID の塩の保護に、Windows の DPAPI を使います）
-- Microsoft Graph PowerShell SDK（`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`）。プラン D（Graph を使わない）では不要です。
-- テスト用に、Pester 5.5 以上
+- Windows、PowerShell 7.2 以上推奨（Windows 標準の Windows PowerShell 5.1 でもそのまま動作します。匿名 ID の塩の保護に、Windows の DPAPI を使います）
+- Microsoft Graph PowerShell SDK（`Install-Module Microsoft.Graph.Authentication -Scope CurrentUser`）。**PowerShell 7 と Windows PowerShell 5.1 はモジュールの保存先が別**なので、当日実行に使う方の PowerShell で導入してください。プラン D（Graph を使わない）では不要です。
+- テスト用に、PowerShell 7 では Pester 5.5 以上（Windows PowerShell 5.1 単体でも `.\tests\Invoke-Ps51Verification.ps1` で検証できます）
 - 権限: 管理者の同意と、実行者のロールが必要です（プラン A・B・C）。[docs/permissions.md](docs/permissions.md) を参照してください。
 
 ## 当日の進め方
@@ -70,9 +70,12 @@ Copilot のチャットに読み込ませる情報（UPN、表示名、所属の
 
 ## 手順 0: 事前の権限チェック（確認①・確認②）
 
-どのプラン（A〜D）で進めるかを決めるため、PowerShell 7 で次のスクリプトを実行すると、**確認①（レポート取得）** と **確認②（SharePoint 配置）** をまとめて診断できます（読み取り・サインイン確認のみで、環境の設定は変更されません）。
+どのプラン（A〜D）で進めるかを決めるため、PowerShell（PowerShell 7 または Windows PowerShell 5.1）で次のスクリプトを実行すると、**確認①（レポート取得）** と **確認②（SharePoint 配置）** をまとめて診断できます（読み取り・サインイン確認のみで、環境の設定は変更されません）。
 
 ```powershell
+# Windows PowerShell 5.1 で「スクリプトの実行が無効」と出た場合は、先に次の 1 行を実行します（開いているウィンドウだけに効きます）
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+
 .\scripts\Test-ReportEnvironment.ps1 -CheckGraph
 ```
 
@@ -128,7 +131,8 @@ Copy-Item data/dept-master.sample.csv data/dept-master.csv
 `output/summary/latest-summary.html` を開くと、サマリーを見られます。自動テストは、次のとおりです（架空のデータだけを使います）。
 
 ```powershell
-Invoke-Pester ./tests
+Invoke-Pester ./tests                      # PowerShell 7（Pester 5.5 以上）
+.\tests\Invoke-Ps51Verification.ps1        # Windows PowerShell 5.1 / PowerShell 7 共通の自己完結型検証
 ```
 
 ## 実際の環境で使う
@@ -207,8 +211,9 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
 
 ## 動作確認の状況
 
-- 架空のデータでの自動テスト（Pester 6.2.0）: 通過（Pester 5.5 は未確認）
-- 5 万行台の規模（52,114 行 × 20 列の合成データ。UPN と表示名は架空。`ABE`、`BABA`、`IT`、日本語の部門名を含む）の一気通貫（同期フォルダーへの配置）は、このリポジトリの作者の PC（Windows、PowerShell 7.6）で、十数秒で完了しました（計測値は、報告書に記載）。実行環境の速度で、前後します。
+- 架空のデータでの自動テスト: PowerShell 7.6（Pester 6.2.0、56 件）および Windows PowerShell 5.1（`tests/Invoke-Ps51Verification.ps1`、41 項目）で通過、両環境の出力 CSV・HTML の SHA-256 一致を確認（Pester 5.5 は未確認）
+- 5 万行台の規模（52,114 行 × 20 列の合成データ。UPN と表示名は架空。`ABE`、`BABA`、`IT`、日本語の部門名を含む）の一気通貫（同期フォルダーへの配置）は、このリポジトリの作者の PC（Windows）で、PowerShell 7.6（約 17 秒）および Windows PowerShell 5.1（約 14 秒）の双方で完了しました（実行環境の速度で、前後します）。
+- Workspace Canvas（`.github/extensions/m365-copilot-report-studio`）は、`pwsh` がある環境では PowerShell 7 を、`pwsh` がない Windows 環境では自動的に `powershell.exe`（Windows PowerShell 5.1）へ切り替えて実行できることを確認しました。
 - 検証用の Microsoft Entra テナント（架空のデータ）で、実行者（レポート閲覧者のロール）として、プラン A〜D を、通しで確認しました（デバイスコード方式のサインイン。各 1〜2 回の観測）。
   - プラン A: Graph で取得し、Graph で SharePoint へ配置（`Files.ReadWrite.All`）。2 回目は、同じアイテム ID に上書きされ、内容のハッシュが同一。
   - プラン B: 余分な列が 1 列あり、`Report Period` が `D28` の、管理センター風の CSV を取り込み、Graph で配置。
@@ -231,6 +236,7 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
 | 「UPN が実名ではありません」の警告 | レポートの匿名化が有効です。無効にしないと、所属と突合できません |
 | サイトを取得できない | `siteUrl` が正しいか、配置先のサイトに、アプリと実行者の権限があるかを確認します |
 | 公開前の検査で停止する | 公開用の CSV に、個人情報が残っています。入力のデータと所属の一覧を確認します |
+| Windows PowerShell 5.1 で「スクリプトの実行が無効になっている」と出る | そのウィンドウで `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` を実行します。ZIP を展開した場合は `Get-ChildItem -Recurse *.ps1,*.psm1 \| Unblock-File` も実行します |
 
 ## ライセンス
 

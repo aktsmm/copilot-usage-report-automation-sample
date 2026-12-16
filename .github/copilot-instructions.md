@@ -46,9 +46,9 @@
 
 ## 守ること
 
-- 実行は、リポジトリのルートで、PowerShell 7 の `pwsh` を使う。
+- 実行は、リポジトリのルートで、PowerShell 7 の `pwsh` があれば優先し、なければ Windows 標準の `powershell.exe`（Windows PowerShell 5.1）を使う。Windows PowerShell 5.1 で実行ポリシーにより止まった場合は、プロセス限定の `-ExecutionPolicy Bypass` を使う。
 - 本実行（`-Apply`）の前に、必ず dry-run の結果を伝える。依頼がなければ、本実行をしない。
 - `output/quarantine` は、共有・アップロードしない。配置先に指定しない（スクリプトも止める）。
 - 公開前の検査で停止したら、入力のデータを見直すよう伝える。検査を弱める修正はしない。
-- スクリプトを直すときは、`Invoke-Pester ./tests` を実行し、全件の通過を確認する。
+- スクリプト（`.ps1` / `.psm1`）を編集・追加するときは、Windows PowerShell 5.1 でも文字化けしないよう UTF-8（BOM 付き）で保存し、`pwsh` があれば `Invoke-Pester ./tests`、Windows PowerShell 5.1 のみなら `.\tests\Invoke-Ps51Verification.ps1` を実行して全件通過を確認する。
 - 別のプロセスを起動するスクリプト（ローカルのサーバーなど）や、VS Code の実行ファイルを別の用途で使う仕組みは、追加しない。

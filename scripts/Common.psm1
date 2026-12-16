@@ -1,11 +1,137 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 # 共通関数。設定の読み込み、Graph への接続と呼び出し（再試行つき）、CSV の読み書きと検査、部門別の振り分け、集計。
 # トークンの値は、この中で取得も保存もしない（Microsoft Graph PowerShell SDK が管理する）。
 # 5 万行を超えるデータでも数秒で終わるように、大きなデータは、行ごとのオブジェクトではなく、文字列の配列（テーブル）で扱う。
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName Microsoft.VisualBasic
+$script:IsWindowsHost = ($PSVersionTable.PSEdition -eq 'Desktop' -or [bool](Get-Variable -Name IsWindows -ValueOnly -ErrorAction SilentlyContinue))
+if ($script:IsWindowsHost) {
+    Add-Type -AssemblyName System.Security
+}
+if ($PSVersionTable.PSEdition -eq 'Desktop') {
+    $ps51SysModules = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\Modules'
+    $userDocs = [Environment]::GetFolderPath('MyDocuments')
+    $ps51UserModules = if ($userDocs) { Join-Path $userDocs 'WindowsPowerShell\Modules' } else { '' }
+    $existingPaths = @(($env:PSModulePath -split ';') | Where-Object { $_ -and $_ -notmatch '[\\/]PowerShell[\\/][6-9]' })
+    $normalizedPaths = [Collections.Generic.List[string]]::new()
+    foreach ($candidate in @($ps51UserModules, $ps51SysModules) + $existingPaths) {
+        if ($candidate -and -not ($normalizedPaths | Where-Object { $_ -ieq $candidate })) {
+            $normalizedPaths.Add($candidate)
+        }
+    }
+    $env:PSModulePath = ($normalizedPaths -join ';')
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    } catch { }
+}
+try {
+    $utf8NoBom = [Text.UTF8Encoding]::new($false)
+    $global:OutputEncoding = $utf8NoBom
+    if ([Environment]::UserInteractive -or [Console]::IsOutputRedirected) {
+        [Console]::OutputEncoding = $utf8NoBom
+    }
+} catch { }
 
 $script:GraphHost = 'graph.microsoft.com'
+
+function Get-Sha256Hex {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][AllowEmptyCollection()][byte[]]$Bytes)
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes))
+    }
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-FileSha256Hex {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$LiteralPath)
+    $resolved = (Resolve-Path -LiteralPath $LiteralPath).Path
+    $stream = [IO.File]::OpenRead($resolved)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+    } finally {
+        $sha.Dispose()
+        $stream.Dispose()
+    }
+}
+
+function New-RandomBytes {
+    [CmdletBinding()]
+    param([int]$Length = 32)
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        return , [Security.Cryptography.RandomNumberGenerator]::GetBytes($Length)
+    }
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+    try {
+        $buffer = [byte[]]::new($Length)
+        $rng.GetBytes($buffer)
+        return , $buffer
+    } finally {
+        $rng.Dispose()
+    }
+}
+
+function Move-VerifiedFile {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][string]$Source,
+        [Parameter(Mandatory)][string]$Destination,
+        [switch]$Overwrite
+    )
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        [IO.File]::Move($Source, $Destination, [bool]$Overwrite)
+        return
+    }
+    if (-not $Overwrite -or -not (Test-Path -LiteralPath $Destination -PathType Leaf)) {
+        [IO.File]::Move($Source, $Destination)
+        return
+    }
+    try {
+        [IO.File]::Replace($Source, $Destination, $null, $true)
+    } catch {
+        Move-Item -LiteralPath $Source -Destination $Destination -Force
+    }
+}
+
+function ConvertTo-HashtableRecursive {
+    param($InputObject)
+    if ($null -eq $InputObject) { return $null }
+    if ($InputObject -is [Collections.IDictionary]) {
+        $table = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($key in $InputObject.Keys) {
+            $table[[string]$key] = ConvertTo-HashtableRecursive $InputObject[$key]
+        }
+        return $table
+    }
+    if ($InputObject -is [Collections.IEnumerable] -and $InputObject -isnot [string]) {
+        $list = [Collections.Generic.List[object]]::new()
+        foreach ($item in $InputObject) {
+            $list.Add((ConvertTo-HashtableRecursive $item))
+        }
+        return , $list.ToArray()
+    }
+    return $InputObject
+}
+
+function ConvertFrom-JsonToHashtable {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Text)
+    if ($PSVersionTable.PSVersion.Major -ge 7) {
+        return ($Text | ConvertFrom-Json -AsHashtable -Depth 30)
+    }
+    Add-Type -AssemblyName System.Web.Extensions
+    $serializer = [Web.Script.Serialization.JavaScriptSerializer]::new()
+    $serializer.MaxJsonLength = [int]::MaxValue
+    $serializer.RecursionLimit = 64
+    return (ConvertTo-HashtableRecursive ($serializer.DeserializeObject($Text)))
+}
 
 function Get-RepoRoot { Split-Path -Parent $PSScriptRoot }
 
@@ -191,27 +317,58 @@ function Invoke-ReportGraphRequest {
     )
     if ($Uri -notmatch '^https://') { $Uri = "https://$script:GraphHost/v1.0$Uri" }
     if (([uri]$Uri).Host -cne $script:GraphHost) { throw 'Graph 以外の宛先には送信しません。' }
+    $supportsSkipHttpErrorCheck = $false
+    $mgCmd = Get-Command Invoke-MgGraphRequest -ErrorAction SilentlyContinue
+    if ($null -ne $mgCmd -and $null -ne $mgCmd.Parameters -and $mgCmd.Parameters.ContainsKey('SkipHttpErrorCheck')) {
+        $supportsSkipHttpErrorCheck = $true
+    }
     $delay = $InitialDelaySeconds
     for ($attempt = 1; ; $attempt++) {
-        $request = @{ Method = $Method; Uri = $Uri; OutputType = 'HttpResponseMessage'; SkipHttpErrorCheck = $true; ErrorAction = 'Stop' }
+        $request = @{ Method = $Method; Uri = $Uri; OutputType = 'HttpResponseMessage'; ErrorAction = 'Stop' }
+        if ($supportsSkipHttpErrorCheck) { $request.SkipHttpErrorCheck = $true }
         if ($null -ne $Body) { $request.Body = if ($Body -is [string]) { $Body } else { $Body | ConvertTo-Json -Depth 15 }; if (-not $ContentType) { $ContentType = 'application/json' } }
         if ($InputFilePath) { $request.InputFilePath = $InputFilePath }
         if ($ContentType) { $request.ContentType = $ContentType }
-        $response = Invoke-MgGraphRequest @request
+        $response = $null
+        try {
+            $response = Invoke-MgGraphRequest @request
+        } catch {
+            $exResponse = $_.Exception.PSObject.Properties['Response']
+            if (-not $supportsSkipHttpErrorCheck -and $null -ne $exResponse -and $null -ne $exResponse.Value) {
+                $response = $exResponse.Value
+            } else {
+                throw
+            }
+        }
         $status = [int]$response.StatusCode
         if ($status -in 429, 500, 502, 503, 504 -and $attempt -lt $MaxAttempts) {
             $wait = $delay
-            $retryAfter = $response.Headers.RetryAfter
+            $retryProp = $response.Headers.PSObject.Properties['RetryAfter']
+            $retryAfter = if ($null -ne $retryProp) { $retryProp.Value } else { $null }
             if ($null -ne $retryAfter -and $null -ne $retryAfter.Delta) { $wait = [int][Math]::Ceiling($retryAfter.Delta.TotalSeconds) }
             Write-Verbose "HTTP $status。$wait 秒待って再試行します（$attempt/$MaxAttempts）。"
             Start-Sleep -Seconds $wait
             $delay *= 2
             continue
         }
-        $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        $text = ''
+        $contentTypeHeader = ''
+        if ($null -ne $response.PSObject.Properties['Content'] -and $null -ne $response.Content) {
+            $text = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            if ($response.Content.Headers -and $response.Content.Headers.ContentType) {
+                $contentTypeHeader = "$($response.Content.Headers.ContentType)"
+            }
+        } elseif ($response -is [Net.WebResponse]) {
+            $stream = $response.GetResponseStream()
+            if ($null -ne $stream) {
+                $streamReader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8)
+                try { $text = $streamReader.ReadToEnd() } finally { $streamReader.Dispose() }
+            }
+            $contentTypeHeader = [string]$response.ContentType
+        }
         $json = $null
-        if ($text -and $response.Content.Headers.ContentType -and "$($response.Content.Headers.ContentType)" -match 'json') {
-            $json = $text | ConvertFrom-Json -AsHashtable -Depth 30
+        if ($text -and $contentTypeHeader -match 'json') {
+            $json = ConvertFrom-JsonToHashtable -Text $text
         }
         return [pscustomobject]@{ Status = $status; Json = $json; Text = $text.TrimStart([char]0xFEFF) }
     }
@@ -478,7 +635,7 @@ function Get-AnonymousId {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Upn, [Parameter(Mandatory)][string]$Salt)
     $bytes = [Text.Encoding]::UTF8.GetBytes($Upn.Trim().ToLowerInvariant() + $Salt)
-    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0, 12).ToLowerInvariant()
+    (Get-Sha256Hex -Bytes $bytes).Substring(0, 12).ToLowerInvariant()
 }
 
 # ---- 部門別の振り分けと、公開前の検査 ----
@@ -570,50 +727,56 @@ function Get-DepartmentPlanTable {
     $sourceWidth = $headers.Length
     $hasBad = $bad.Count -gt 0
     # 匿名 ID の入力（小文字の UPN + 塩）が、すべて ASCII なら、1 つのバッファにまとめて、位置と長さでハッシュする（行ごとの変換を省く）。
+    $hexByte = [string[]]::new(256)
+    for ($b = 0; $b -lt 256; $b++) { $hexByte[$b] = $b.ToString('x2') }
     $sha = [Security.Cryptography.SHA256]::Create()
-    $saltLength = $Salt.Length
-    $hashText = [string]::Join($Salt, $lowerKeys) + $Salt
-    $bulk = ($utf8.GetByteCount($hashText) -eq $hashText.Length)
-    [byte[]]$hashBuffer = $null
-    if ($bulk) { $hashBuffer = $utf8.GetBytes($hashText) }
-    $hashPosition = 0
-    for ($r = 0; $r -lt $count; $r++) {
-        $row = $rows[$r]
-        $key = $keys[$r]
-        $hashStart = $hashPosition
-        $hashPosition += $lowerKeys[$r].Length + $saltLength
-        $reason = ''
-        $department = ''
-        if ($key.Length -eq 0) { $reason = 'EmptyUPN' }
-        else {
-            $shown = $firstOf[$key]
-            if ($null -eq $shown) { $reason = 'UnmatchedUPN' }
+    try {
+        $saltLength = $Salt.Length
+        $hashText = [string]::Join($Salt, $lowerKeys) + $Salt
+        $bulk = ($utf8.GetByteCount($hashText) -eq $hashText.Length)
+        [byte[]]$hashBuffer = $null
+        if ($bulk) { $hashBuffer = $utf8.GetBytes($hashText) }
+        $hashPosition = 0
+        for ($r = 0; $r -lt $count; $r++) {
+            $row = $rows[$r]
+            $key = $keys[$r]
+            $hashStart = $hashPosition
+            $hashPosition += $lowerKeys[$r].Length + $saltLength
+            $reason = ''
+            $department = ''
+            if ($key.Length -eq 0) { $reason = 'EmptyUPN' }
             else {
-                $f = $(if ($hasBad) { $bad[$key] } else { $null })
-                if ($null -ne $f) {
-                    if ($f -band 1) { $reason = 'EmptyDepartment' }
-                    if ($f -band 2) { $reason = $(if ($reason) { "$reason;ConflictingDepartments" } else { 'ConflictingDepartments' }) }
-                } else { $department = $shown }
+                $shown = $firstOf[$key]
+                if ($null -eq $shown) { $reason = 'UnmatchedUPN' }
+                else {
+                    $f = $(if ($hasBad) { $bad[$key] } else { $null })
+                    if ($null -ne $f) {
+                        if ($f -band 1) { $reason = 'EmptyDepartment' }
+                        if ($f -band 2) { $reason = $(if ($reason) { "$reason;ConflictingDepartments" } else { 'ConflictingDepartments' }) }
+                    } else { $department = $shown }
+                }
             }
+            if ($hasDuplicates -and $duplicates[$key]) { $reason = $(if ($reason) { "$reason;DuplicateSourceUPN" } else { 'DuplicateSourceUPN' }) }
+            if ($reason) {
+                $cells = if ($row.Length -gt $sourceWidth) { [string[]]$row[0..($sourceWidth - 1)] } else { $row }
+                [void]$quarantine.Add((ConvertTo-CsvLine -Cells ([string[]]($cells + $reason))))
+                continue
+            }
+            $digest = $(if ($bulk) { $sha.ComputeHash($hashBuffer, $hashStart, $lowerKeys[$r].Length + $saltLength) } else { $sha.ComputeHash($utf8.GetBytes($lowerKeys[$r] + $Salt)) })
+            $id = $hexByte[$digest[0]] + $hexByte[$digest[1]] + $hexByte[$digest[2]] + $hexByte[$digest[3]] + $hexByte[$digest[4]] + $hexByte[$digest[5]]
+            if ($idSeen[$id]) { throw '匿名 ID が衝突しました。公開を停止します。' }
+            $idSeen[$id] = 1
+            $line = if ($contiguous) {
+                '"' + $row[0] + '","' + [string]::Join('","', $row, 3, $mid) + '","' + $department + '","' + $id + '"'
+            } else {
+                ConvertTo-CsvLine -Cells ([string[]]($row[$publicIndexes] + $department + $id))
+            }
+            $list = $departments[$department]
+            if ($null -eq $list) { $list = [Collections.ArrayList]::new(); $departments[$department] = $list }
+            [void]$list.Add($line)
         }
-        if ($hasDuplicates -and $duplicates[$key]) { $reason = $(if ($reason) { "$reason;DuplicateSourceUPN" } else { 'DuplicateSourceUPN' }) }
-        if ($reason) {
-            $cells = if ($row.Length -gt $sourceWidth) { [string[]]$row[0..($sourceWidth - 1)] } else { $row }
-            [void]$quarantine.Add((ConvertTo-CsvLine -Cells ([string[]]($cells + $reason))))
-            continue
-        }
-        $digest = $(if ($bulk) { $sha.ComputeHash($hashBuffer, $hashStart, $lowerKeys[$r].Length + $saltLength) } else { [Security.Cryptography.SHA256]::HashData($utf8.GetBytes($lowerKeys[$r] + $Salt)) })
-        $id = [Convert]::ToHexString($digest, 0, 6).ToLowerInvariant()
-        if ($idSeen[$id]) { throw '匿名 ID が衝突しました。公開を停止します。' }
-        $idSeen[$id] = 1
-        $line = if ($contiguous) {
-            '"' + $row[0] + '","' + [string]::Join('","', $row, 3, $mid) + '","' + $department + '","' + $id + '"'
-        } else {
-            ConvertTo-CsvLine -Cells ([string[]]($row[$publicIndexes] + $department + $id))
-        }
-        $list = $departments[$department]
-        if ($null -eq $list) { $list = [Collections.ArrayList]::new(); $departments[$department] = $list }
-        [void]$list.Add($line)
+    } finally {
+        $sha.Dispose()
     }
     [pscustomobject]@{
         Departments = $departments; Quarantine = $quarantine; Identifiers = $identifiers
@@ -760,7 +923,7 @@ function Test-WrittenCsv {
     #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string[]]$Headers, [Parameter(Mandatory)][int]$ExpectedRows, $Identifiers, $ValidDepartments, [string]$ExpectedHash, [switch]$ContentAlreadyAsserted)
-    if ($ExpectedHash -and (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -cne $ExpectedHash) { throw '書いた内容が、想定の CSV と一致しません。' }
+    if ($ExpectedHash -and (Get-FileSha256Hex -LiteralPath $Path) -cne $ExpectedHash) { throw '書いた内容が、想定の CSV と一致しません。' }
     $text = [IO.File]::ReadAllText($Path, [Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
     if ($null -ne $Identifiers -and -not ($ContentAlreadyAsserted -and $ExpectedHash)) {
         Assert-PublicCsvText -Text $text -Headers $Headers -ExpectedRows $ExpectedRows -Identifiers $Identifiers -ValidDepartments $ValidDepartments
@@ -784,11 +947,11 @@ function Write-VerifiedCsv {
     param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][byte[]]$Bytes, [Parameter(Mandatory)][string[]]$Headers,
           [Parameter(Mandatory)][int]$ExpectedRows, $Identifiers, $ValidDepartments, [switch]$Overwrite)
     $temporary = Join-Path (Split-Path -Parent $Path) ('.write-' + [guid]::NewGuid().ToString('N') + '.tmp')
-    $expectedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes))
+    $expectedHash = Get-Sha256Hex -Bytes $Bytes
     try {
         [IO.File]::WriteAllBytes($temporary, $Bytes)
         Test-WrittenCsv -Path $temporary -Headers $Headers -ExpectedRows $ExpectedRows -Identifiers $Identifiers -ValidDepartments $ValidDepartments -ExpectedHash $expectedHash
-        [IO.File]::Move($temporary, $Path, [bool]$Overwrite)
+        Move-VerifiedFile -Source $temporary -Destination $Path -Overwrite:$Overwrite
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
     }
@@ -807,17 +970,17 @@ function Publish-LocalReportFile {
     $folder = Join-Path $Directory $Department
     if (-not (Test-Path -LiteralPath $folder)) { [void](New-Item -ItemType Directory -Path $folder) }
     $target = Join-Path $folder $FileName
-    $expectedHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes))
+    $expectedHash = Get-Sha256Hex -Bytes $Bytes
     $replaced = Test-Path -LiteralPath $target -PathType Leaf
     $temporary = Join-Path $folder ('.write-' + [guid]::NewGuid().ToString('N') + '.tmp')
     try {
         [IO.File]::WriteAllBytes($temporary, $Bytes)
         Test-WrittenCsv -Path $temporary -Headers $Headers -ExpectedRows $ExpectedRows -Identifiers $Identifiers -ValidDepartments $ValidDepartments -ExpectedHash $expectedHash -ContentAlreadyAsserted:$ContentAlreadyAsserted
-        [IO.File]::Move($temporary, $target, $true)
+        Move-VerifiedFile -Source $temporary -Destination $target -Overwrite
     } finally {
         if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary }
     }
-    if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -cne $expectedHash) { throw '配置した内容が、検査済みの CSV と一致しません。' }
+    if ((Get-FileSha256Hex -LiteralPath $target) -cne $expectedHash) { throw '配置した内容が、検査済みの CSV と一致しません。' }
     $files = @(Get-ChildItem -LiteralPath $folder -File -Filter $FileName)
     if ($files.Count -ne 1) { throw '配置後の確認に失敗しました（ファイルが 1 件ではありません）。' }
     [pscustomobject]@{ Department = $Department; Rows = $ExpectedRows; Status = 'Verified'; Replaced = $replaced; Hash = $expectedHash }

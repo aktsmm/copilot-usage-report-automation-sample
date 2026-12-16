@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 部門別の公開用 CSV から、利用部門の上位 3 と、前回から急に伸びた部門を示す、簡易なサマリーを作る。

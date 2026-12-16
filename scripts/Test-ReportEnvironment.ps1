@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 実行環境と権限を診断し、使えるプラン（A〜D）を示す。
@@ -37,7 +37,14 @@ function Add-Check {
 
 # 1. PowerShell
 $psVersion = $PSVersionTable.PSVersion
-Add-Check 'PowerShell のバージョン' $(if ($psVersion.Major -gt 7 -or ($psVersion.Major -eq 7 -and $psVersion.Minor -ge 2)) { 'OK' } else { 'NG' }) "$psVersion（7.2 以上が必要）"
+$editionName = [string]$PSVersionTable.PSEdition
+if ($psVersion.Major -gt 7 -or ($psVersion.Major -eq 7 -and $psVersion.Minor -ge 2)) {
+    Add-Check 'PowerShell のバージョン' 'OK' "$psVersion（PowerShell 7 推奨環境）"
+} elseif ($psVersion.Major -gt 5 -or ($psVersion.Major -eq 5 -and $psVersion.Minor -ge 1)) {
+    Add-Check 'PowerShell のバージョン' 'OK' "$psVersion（Windows PowerShell 5.1 互換モードで実行可能。PowerShell 7.2 以上を推奨）"
+} else {
+    Add-Check 'PowerShell のバージョン' 'NG' "$psVersion（5.1 以上が必要です）"
+}
 
 # 2. Microsoft.Graph.Authentication
 $graphModule = Get-Module -ListAvailable -Name Microsoft.Graph.Authentication | Sort-Object Version -Descending | Select-Object -First 1
@@ -122,7 +129,8 @@ if ($CheckGraph) {
 Add-Check '推奨プラン' 'Info' $(if ($recommended -eq 'Unknown') { "未確認。$note" } else { "プラン $recommended。$note" })
 
 $result = [pscustomobject][ordered]@{
-    CheckedAt = (Get-Date).ToString('s'); GraphChecked = [bool]$CheckGraph; Check1 = $check1; Check2 = $check2
+    CheckedAt = (Get-Date).ToString('s'); PSVersion = $psVersion.ToString(); PSEdition = $editionName
+    GraphChecked = [bool]$CheckGraph; Check1 = $check1; Check2 = $check2
     SourceMode = $sourceMode; PublishMode = $publishMode; RecommendedPlan = $recommended; Checks = $checks.ToArray()
 }
 foreach ($check in $checks) { Write-Host ("[{0,-7}] {1}: {2}" -f $check.Status, $check.Name, $check.Detail) }

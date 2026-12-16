@@ -1,4 +1,4 @@
-#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
+﻿#Requires -Modules @{ ModuleName = 'Pester'; ModuleVersion = '5.5.0' }
 # 架空のデータだけを使う。サインイン、Graph の呼び出し、実データの読み取りはしない。
 BeforeAll {
     $script:Root = Split-Path -Parent $PSScriptRoot
@@ -581,3 +581,36 @@ Describe 'Invoke-ReportPipeline（一気通貫）' -Skip:(-not $IsWindows) {
         @($diag.Checks | Where-Object Name -eq 'config.json')[0].Status | Should -Be 'Info'
     }
 }
+
+Describe 'Windows PowerShell 5.1 / PowerShell 7 互換ゲート' {
+    It 'すべての .ps1 / .psm1 が UTF-8（BOM 付き）で保存されており、構文エラーが 0 件である' {
+        $psFiles = @(Get-ChildItem -LiteralPath $script:Root -Recurse -File | Where-Object { $_.Extension -in @('.ps1', '.psm1') })
+        $psFiles.Count | Should -BeGreaterOrEqual 8
+        foreach ($file in $psFiles) {
+            $bytes = [IO.File]::ReadAllBytes($file.FullName)
+            ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) | Should -BeTrue -Because "$($file.Name) に UTF-8 BOM が必要です"
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            $errors.Count | Should -Be 0 -Because "$($file.Name) に構文エラーがあってはなりません"
+        }
+    }
+    It 'ConvertFrom-JsonToHashtable と Get-Sha256Hex と Move-VerifiedFile が期待どおり動く' {
+        $h = ConvertFrom-JsonToHashtable -Text '{"@odata.nextLink":"https://graph.microsoft.com/v1.0/x","value":[{"id":"1","name":"営業部","folder":{}}]}'
+        $h | Should -BeOfType [hashtable]
+        $h['@odata.nextLink'] | Should -Be 'https://graph.microsoft.com/v1.0/x'
+        @($h['value']).Count | Should -Be 1
+        $h['value'][0].ContainsKey('folder') | Should -BeTrue
+        (Get-Sha256Hex -Bytes ([Text.Encoding]::UTF8.GetBytes('abc'))).Length | Should -Be 64
+        $dir = New-TempDirectory
+        $src = Join-Path $dir 'a.tmp'
+        $dst = Join-Path $dir 'b.txt'
+        [IO.File]::WriteAllText($src, 'v1', [Text.UTF8Encoding]::new($false))
+        Move-VerifiedFile -Source $src -Destination $dst
+        [IO.File]::ReadAllText($dst) | Should -Be 'v1'
+        [IO.File]::WriteAllText($src, 'v2', [Text.UTF8Encoding]::new($false))
+        Move-VerifiedFile -Source $src -Destination $dst -Overwrite
+        [IO.File]::ReadAllText($dst) | Should -Be 'v2'
+    }
+}
+

@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 取得（または input の CSV の取り込み）から、部門別出力・公開前検査・配置・サマリー作成までを、1 コマンドで実行する。

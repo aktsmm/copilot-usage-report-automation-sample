@@ -1,4 +1,4 @@
-#Requires -Version 7.2
+﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
 Microsoft 365 Copilot のユーザー別利用状況レポート（直近 28 日、Graph v1.0）を取得し、現行 CSV の 20 列・列順で保存する。

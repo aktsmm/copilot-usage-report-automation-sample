@@ -120,13 +120,16 @@ export function planLetter(sourceMode, publishMode) {
     return ({ "graph/graph": "A", "localCsv/graph": "B", "graph/localFolder": "C", "localCsv/localFolder": "D" })[`${sourceMode}/${publishMode}`] ?? "PrepareOnly";
 }
 
-export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutMs = 15 * 60 * 1000 }) {
+export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform === "win32" ? "powershell.exe" : "", log = () => {}, timeoutMs = 15 * 60 * 1000 }) {
     const scripts = {
         pipeline: path.join(repoRoot, "scripts", "Invoke-ReportPipeline.ps1"),
         check: path.join(repoRoot, "scripts", "Test-ReportEnvironment.ps1"),
     };
     const configPath = path.join(repoRoot, "config.json");
     const samplePath = path.join(repoRoot, "config.sample.json");
+    const explicitPwsh = typeof pwsh === "string" && pwsh !== "" && pwsh !== "auto";
+    let activeShell = explicitPwsh ? pwsh : "pwsh";
+    const canFallback = !explicitPwsh && Boolean(fallbackPwsh);
     let job = null; // 直近の実行（実行中を含む）
     let running = false;
 
@@ -245,28 +248,44 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
         return getStatus();
     }
 
+    function buildShellArgs(script, args) {
+        const prefix = process.platform === "win32"
+            ? ["-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]
+            : ["-NoLogo", "-NoProfile", "-File", script];
+        return [...prefix, ...args];
+    }
+
     function run(kind, script, args, onLine) {
         if (running) return Promise.reject(new BridgeError("busy", "別の実行が進行中です。終わるまで、お待ちください。"));
         running = true;
         job = { kind, state: "running", startedAt: new Date().toISOString(), steps: [], message: "" };
         const current = job;
-        return new Promise((resolve) => {
+        const launch = (shellExe, allowFallback) => new Promise((resolve) => {
             let child;
             try {
-                child = spawn(pwsh, ["-NoLogo", "-NoProfile", "-File", script, ...args], { cwd: repoRoot, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+                child = spawn(shellExe, buildShellArgs(script, args), { cwd: repoRoot, shell: false, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
             } catch (error) {
+                if (error?.code === "ENOENT" && allowFallback && fallbackPwsh && shellExe !== fallbackPwsh) {
+                    activeShell = fallbackPwsh;
+                    log("PowerShell 7（pwsh）が見つからないため、Windows PowerShell（powershell.exe）に切り替えます。");
+                    resolve(launch(fallbackPwsh, false));
+                    return;
+                }
                 current.state = "failed";
-                current.message = "PowerShell 7（pwsh）を起動できませんでした。";
+                current.message = "PowerShell を起動できませんでした。";
                 running = false;
                 resolve(current);
                 return;
             }
             let buffer = "";
+            let stderrBuffer = "";
+            let settled = false;
             const timer = setTimeout(() => {
                 current.message = "時間切れのため、停止しました。";
                 child.kill();
             }, timeoutMs);
             child.stdout.setEncoding("utf8");
+            child.stderr.setEncoding("utf8");
             child.stdout.on("data", (chunk) => {
                 buffer += chunk;
                 let at;
@@ -275,21 +294,44 @@ export function createBridge({ repoRoot, pwsh = "pwsh", log = () => {}, timeoutM
                     buffer = buffer.slice(at + 1);
                 }
             });
+            child.stderr.on("data", (chunk) => {
+                if (stderrBuffer.length < 2000) stderrBuffer += chunk;
+            });
             child.on("error", (error) => {
                 clearTimeout(timer);
+                if (settled) return;
+                if (error.code === "ENOENT" && allowFallback && fallbackPwsh && shellExe !== fallbackPwsh) {
+                    settled = true;
+                    activeShell = fallbackPwsh;
+                    log("PowerShell 7（pwsh）が見つからないため、Windows PowerShell（powershell.exe）に切り替えます。");
+                    resolve(launch(fallbackPwsh, false));
+                    return;
+                }
+                settled = true;
                 current.state = "failed";
-                current.message = error.code === "ENOENT" ? "PowerShell 7（pwsh）が見つかりません。インストールしてから、もう一度実行してください。" : "PowerShell の起動に失敗しました。";
+                current.message = error.code === "ENOENT"
+                    ? "PowerShell（pwsh / powershell.exe）が見つかりません。環境を確認してから、もう一度実行してください。"
+                    : "PowerShell の起動に失敗しました。";
                 running = false;
                 resolve(current);
             });
             child.on("close", (code) => {
                 clearTimeout(timer);
+                if (settled) return;
+                settled = true;
+                if (buffer) onLine(buffer.replace(/\r$/, ""), current);
                 if (current.state === "running") current.state = code === 0 ? "done" : "failed";
-                if (code !== 0 && !current.message) current.message = `終了コード ${code} で止まりました。詳細は、実行結果（失敗したステップ）を確認してください。`;
+                if (code !== 0 && !current.message) {
+                    const errDetail = redact(stderrBuffer.trim().replace(/\s+/g, " "), 240);
+                    current.message = errDetail
+                        ? `終了コード ${code} で止まりました: ${errDetail}`
+                        : `終了コード ${code} で止まりました。詳細は、実行結果（失敗したステップ）を確認してください。`;
+                }
                 running = false;
                 resolve(current);
             });
         });
+        return launch(activeShell, canFallback && activeShell !== fallbackPwsh);
     }
 
     // 表示するのは、ステップの進行を示す行だけ。ほかの出力は、捨てる。
