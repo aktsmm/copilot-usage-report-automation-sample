@@ -130,18 +130,17 @@ try {
     }
     $files = [Collections.Generic.List[object]]::new()
     $phase = 'PrivacyGate'
-    foreach ($department in @($plan.Departments.Keys | Sort-Object)) {
-        if ($department -match '[<>:"/\\|?*\x00-\x1f]' -or $department -match '[. ]$' -or
-            $department -match '^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)' -or $department.Length -gt 120) {
-            throw '部門名がフォルダー名として安全ではありません。公開を停止します。'
-        }
+    $sortedDepts = [string[]]@($plan.Departments.Keys | Sort-Object)
+    $folderMap = if ($sortedDepts.Count -gt 0) { Get-DepartmentFolderMap -Departments $sortedDepts } else { @{} }
+    foreach ($department in $sortedDepts) {
+        $folderName = $folderMap[$department]
         $lines = $plan.Departments[$department]
         $text = New-CsvText -Headers $publicHeaders -Lines $lines
         Assert-PublicCsvText -Text $text -Headers $publicHeaders -ExpectedRows $lines.Count -Identifiers $plan.Identifiers -ValidDepartments $validDepartments
         $bytes = ConvertTo-Utf8BomBytes -Text $text
         $files.Add([pscustomobject]@{
-            Department = $department; Rows = $lines.Count; Bytes = $bytes
-            Path = Join-Path (Join-Path $publicDirectory $department) $FileName
+            Department = $department; FolderName = $folderName; Rows = $lines.Count; Bytes = $bytes
+            Path = Join-Path (Join-Path $publicDirectory $folderName) $FileName
             Hash = Get-Sha256Hex -Bytes $bytes
         })
     }
@@ -180,7 +179,7 @@ try {
             }
         }
         foreach ($file in $files) {
-            $uploaded = Publish-LocalReportFile -Directory $resolvedTarget -Department $file.Department -FileName $FileName -Bytes $file.Bytes `
+            $uploaded = Publish-LocalReportFile -Directory $resolvedTarget -Department $file.FolderName -FileName $FileName -Bytes $file.Bytes `
                 -Headers $publicHeaders -ExpectedRows $file.Rows -Identifiers $plan.Identifiers -ValidDepartments $validDepartments -ContentAlreadyAsserted
             $summary.Uploads += [pscustomobject][ordered]@{ Department = $file.Department; Rows = $file.Rows; Status = $uploaded.Status; ItemId = ''; Replaced = $uploaded.Replaced }
         }
@@ -212,7 +211,7 @@ try {
     $rootItems = @(Get-ReportChildren ($driveBase + '/root'))
     $targets = [Collections.Generic.List[object]]::new()
     foreach ($file in $files) {
-        $found = @($rootItems | Where-Object { $_['name'] -ieq $file.Department })
+        $found = @($rootItems | Where-Object { $_['name'] -ieq $file.FolderName })
         if ($found.Count -gt 1 -or ($found.Count -eq 1 -and -not $found[0].ContainsKey('folder'))) {
             throw '部門フォルダーが、複数あるか、フォルダーではありません。'
         }
@@ -224,7 +223,7 @@ try {
         $file = $target.Report
         if ($null -eq $target.Folder) {
             $target.Folder = (Invoke-PublishGraph ($driveBase + '/root/children') 'POST' `
-                -Body @{ name = $file.Department; folder = @{}; '@microsoft.graph.conflictBehavior' = 'fail' } -Expected @(201)).Json
+                -Body @{ name = $file.FolderName; folder = @{}; '@microsoft.graph.conflictBehavior' = 'fail' } -Expected @(201)).Json
         }
         $folderBase = $driveBase + '/items/' + [uri]::EscapeDataString([string]$target.Folder['id'])
         $existing = @(Get-ReportChildren $folderBase | Where-Object { $_['name'] -ieq $FileName })

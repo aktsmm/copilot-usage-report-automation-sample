@@ -87,9 +87,9 @@ try {
         '"user04@contoso.example","IT"',
         '"user05@contoso.example","IT"',
         '"user06@contoso.example","IT"',
-        '"user07@contoso.example","開発本部"',
-        '"user08@contoso.example","開発本部"',
-        '"user09@contoso.example","開発本部"',
+        '"user07@contoso.example","M365/DWP推進室"',
+        '"user08@contoso.example","M365/DWP推進室"',
+        '"user09@contoso.example","M365/DWP推進室"',
         '"user10@contoso.example","法務室"',
         '"user11@contoso.example",""'
     )

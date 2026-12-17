@@ -12,9 +12,9 @@ Microsoft 365 Copilot の利用状況レポートを、所属（部門）ごと�
 空の作業用フォルダーを開いています。次のリポジトリをこのフォルダー直下に取得・展開して、セットアップと実行を対話で案内してください。
 https://github.com/aktsmm/copilot-usage-report-automation-sample
 
-1. git が使えれば `git clone https://github.com/aktsmm/copilot-usage-report-automation-sample.git .`、git が無ければ PowerShell で `https://github.com/aktsmm/copilot-usage-report-automation-sample/archive/refs/heads/main.zip` をダウンロードして、中身をこのフォルダー直下に展開してください。
-2. 展開したら、最初に `.github/copilot-instructions.md` と `README.md` を読み、個人情報の保護ルール（CSV 内のメールアドレスや氏名をチャットやターミナルに一切出さないこと）を守ってください。
-3. まずサインインなしで `.\scripts\Test-ReportEnvironment.ps1` を実行してこの PC の状態を伝え、そのあと必要な設定項目（①架空サンプルで試すか実環境で進めるか、②レポート取得方法、③所属情報・ライセンス数の取得方法、④配置先）を番号付きでヒアリングして進めてください。
+1. git が使えれば `git clone https://github.com/aktsmm/copilot-usage-report-automation-sample.git .`、git が無ければ PowerShell で `https://github.com/aktsmm/copilot-usage-report-automation-sample/archive/refs/heads/main.zip` をダウンロードし、展開された `copilot-usage-report-automation-sample-main` の中身をこの作業フォルダー直下へ移してください（二重フォルダーにしないこと）。
+2. 展開したら、最初に `.github/copilot-instructions.md` と `README.md` を読み、個人情報の保護ルール（CSV や .env 内のメールアドレス・氏名をチャットやターミナルに一切出さないこと）を守ってください。
+3. まずサインインなしで `.\scripts\Test-ReportEnvironment.ps1` を実行してこの PC の状態を伝え、そのあと必要な項目（①架空サンプルで試すか実環境で進めるか、②レポート取得方法、③所属情報・ライセンス数の取得方法、④配置先、⑤複数アカウントの使い分け有無）を番号付きでヒアリングして進めてください。
 ```
 
 ### すでにこのフォルダーを VS Code で開いている場合

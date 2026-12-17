@@ -692,6 +692,34 @@ Describe 'アカウント自動選択・自動切り替え（.env / 環境変数
             Remove-Variable -Name MockCurrentAccount -Scope Global -ErrorAction SilentlyContinue
         }
     }
+
+    It '部門名に / や : が含まれていても、CSV 内の正式名を保ったまま安全なフォルダー名（衝突回避つき）へ出力しサマリーも通る' {
+        $ws = New-ScriptWorkspace
+        $slashMaster = Join-Path $ws.Work 'slash-master.csv'
+        $masterLines = @(
+            '"UserPrincipalName","Department"',
+            '"user01@contoso.example","M365/DWP推進部"',
+            '"user02@contoso.example","M365/DWP推進部"',
+            '"user03@contoso.example","M365/DWP推進部"',
+            '"user04@contoso.example","M365_DWP推進部"',
+            '"user05@contoso.example","営業:第一/第二"',
+            '"user06@contoso.example","営業:第一/第二"',
+            '"user07@contoso.example","営業:第一/第二"'
+        )
+        [IO.File]::WriteAllText($slashMaster, (($masterLines -join "`r`n") + "`r`n"), [Text.UTF8Encoding]::new($true))
+        $cfg = Get-Content -LiteralPath $ws.Config -Raw -Encoding UTF8 | ConvertFrom-Json
+        $cfg.masterPath = $slashMaster
+        [IO.File]::WriteAllText($ws.Config, ($cfg | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+
+        $run = & (Join-Path $script:Root 'scripts/Invoke-ReportPipeline.ps1') -ConfigPath $ws.Config -Apply 6>$null
+        $run.State | Should -Be 'Succeeded'
+        $run.PublicRows | Should -Be 7
+        $pubFolders = @(Get-ChildItem -LiteralPath $ws.Publish -Directory)
+        $pubFolders.Count | Should -Be 3
+        $html = Get-Content -LiteralPath (Join-Path $ws.Out 'summary/latest-summary.html') -Raw -Encoding UTF8
+        $html | Should -Match 'M365/DWP推進部'
+        $html | Should -Match '営業:第一/第二'
+    }
 }
 
 

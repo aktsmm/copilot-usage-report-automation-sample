@@ -47,6 +47,9 @@ if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) { [void]
 $accountHint = Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $ConfigPath
 [void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst -AccountHint $accountHint)
 $response = Invoke-ReportGraphRequest -Uri "/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
+if ($response.Status -eq 403) {
+    throw 'レポートの取得が拒否されました（HTTP 403）。現在サインイン中のアカウントに閲覧ロール（Exchange 管理者、レポート閲覧者など）がありません。対象アカウントでサインインし直すか、.env の COPILOT_REPORT_ACCOUNT を設定して再実行してください。'
+}
 if ($response.Status -ne 200) {
     throw "レポートの取得に失敗しました（HTTP $($response.Status)）。ロール（レポート閲覧者など）と、管理者の同意を確認してください。"
 }

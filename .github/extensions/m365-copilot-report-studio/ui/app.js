@@ -67,7 +67,7 @@ function renderInput(status) {
   if (status.accountHints) {
     const h = status.accountHints;
     const hintText = `所属取得=${h.master ? "設定あり ✓" : "未設定"} ／ レポート取得=${h.report ? "設定あり ✓" : "未設定"} ／ SPO配置=${h.publish ? "設定あり ✓" : "未設定"}`;
-    add("アカウント自動選択（.env / 環境変数）", h.master || h.report || h.publish ? hintText : `${hintText}（.env に書くと LoginHint と自動切替が有効になります）`);
+    add("アカウント自動選択（.env / 環境変数）", h.master || h.report || h.publish ? `${hintText}（変更はリポジトリ直下の .env を編集）` : `${hintText}（リポジトリ直下の .env に書くと自動選択・自動切替が有効になります）`);
   }
   add("推奨・現在のプラン", PLAN_TEXT[status.resolved.plan] || status.resolved.plan);
   if (status.latestCheck) add("直近の権限チェック", `${status.latestCheck.checkedAt}（推奨: ${status.latestCheck.recommendedPlan}）`);

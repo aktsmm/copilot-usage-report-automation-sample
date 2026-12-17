@@ -93,7 +93,11 @@ try {
     if ($source.Mode -eq 'graph') {
         if ($Apply) {
             Write-Host '##STEP 1/4 start Graph からレポートを取得'
-            $fetch = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]($DisconnectFirst -and -not $didDisconnect) } + $childCommon
+            $masterHint = Get-ConfiguredAccountHint -Purpose 'Master' -ConfigPath $ConfigPath
+            $reportHint = Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $ConfigPath
+            $sameConfiguredAccount = [bool]($masterHint -and $reportHint -and ($masterHint -ieq $reportHint))
+            $needReportDisconnect = if ($useGraphMaster) { -not $sameConfiguredAccount } else { [bool]($DisconnectFirst -and -not $didDisconnect) }
+            $fetch = @{ Apply = $true; Force = $true; DisconnectFirst = $needReportDisconnect } + $childCommon
             [void](& (Join-Path $PSScriptRoot 'Get-CopilotReport.ps1') @fetch)
             Write-Step 1 'done' 'Graph からレポートを取得' $stepWatch.Elapsed.TotalSeconds
         } else {

@@ -907,8 +907,9 @@ function Get-DepartmentPlanTable {
             $id = $hexByte[$digest[0]] + $hexByte[$digest[1]] + $hexByte[$digest[2]] + $hexByte[$digest[3]] + $hexByte[$digest[4]] + $hexByte[$digest[5]]
             if ($idSeen[$id]) { throw '匿名 ID が衝突しました。公開を停止します。' }
             $idSeen[$id] = 1
+            $escapedDept = if ($department.Contains('"')) { $department.Replace('"', '""') } else { $department }
             $line = if ($contiguous) {
-                '"' + $row[0] + '","' + [string]::Join('","', $row, 3, $mid) + '","' + $department + '","' + $id + '"'
+                '"' + $row[0] + '","' + [string]::Join('","', $row, 3, $mid) + '","' + $escapedDept + '","' + $id + '"'
             } else {
                 ConvertTo-CsvLine -Cells ([string[]]($row[$publicIndexes] + $department + $id))
             }
@@ -982,9 +983,9 @@ function Assert-PublicCsvText {
 
     $numeric = @('Report Period', 'Prompts submitted for All Apps', 'Prompts submitted for Copilot Chat (work)', 'Prompts submitted for Copilot Chat (web)', 'Active Usage Days for All Apps')
     $date = '(?:(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)?)?'
-    $department = '[^"\r\n]+'
+    $department = '(?:[^"\r\n]|"")+'
     if ($null -ne $ValidDepartments) {
-        $names = @($ValidDepartments | ForEach-Object { [regex]::Escape($_) })
+        $names = @($ValidDepartments | ForEach-Object { [regex]::Escape($_.Replace('"', '""')) })
         $department = if ($names.Count -gt 0) { '(?i:' + ($names -join '|') + ')' } else { '(?!)' }
     }
     $patterns = foreach ($header in $Headers) {
@@ -1005,7 +1006,12 @@ function Assert-PublicCsvText {
 
     if ($null -ne $Identifiers -and $body.Length -gt 0) {
         $separator = [string][char]1
-        $flat = $body.Replace("`"`r`n`"", $separator).Replace("`"`n`"", $separator).Replace('","', $separator).Replace('"', '')
+        $flat = $body.Replace("`"`r`n`"", $separator).Replace("`"`n`"", $separator).Replace('","', $separator)
+        if ($flat.StartsWith('"')) { $flat = $flat.Substring(1) }
+        if ($flat.EndsWith("`"`r`n")) { $flat = $flat.Substring(0, $flat.Length - 3) }
+        elseif ($flat.EndsWith("`"`n")) { $flat = $flat.Substring(0, $flat.Length - 2) }
+        elseif ($flat.EndsWith('"')) { $flat = $flat.Substring(0, $flat.Length - 1) }
+        $flat = $flat.Replace('""', '"')
         $hits = [Collections.Generic.HashSet[string]]::new([string[]]$flat.Split([char]1), $comparer)
         if ($Identifiers -isnot [Collections.Generic.HashSet[string]]) { $Identifiers = [Collections.Generic.HashSet[string]]::new([string[]]@($Identifiers), $comparer) }
         $hits.IntersectWith($Identifiers)
@@ -1014,6 +1020,38 @@ function Assert-PublicCsvText {
             if ($hit -ne '' -and $hit -notmatch '^\d+$') { throw '公開前の検査: セルに、元の表示名または UPN が残っています。' }
         }
     }
+}
+
+function ConvertTo-SafeDepartmentFolderName {
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Department)
+    $safe = [regex]::Replace($Department, '[<>:"/\\|?*\x00-\x1f]', '_').Trim().TrimEnd('.', ' ')
+    if ([string]::IsNullOrWhiteSpace($safe)) { $safe = 'Department' }
+    if ($safe -match '^(?i:con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)') { $safe = '_' + $safe }
+    if ($safe.Length -gt 100) { $safe = $safe.Substring(0, 100).TrimEnd('.', ' ') }
+    return $safe
+}
+
+function Get-DepartmentFolderMap {
+    <#
+    .SYNOPSIS
+    部門名の一覧から、OS と SharePoint で安全なフォルダー名への対応表を返す。
+    通常の部門名はそのまま使い、/ や : を含む部門名は _ に置き換え、万一別部門同士が衝突した場合だけ短いハッシュを付ける。
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string[]]$Departments)
+    $folderByDept = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    $usedFolders = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($dept in ($Departments | Sort-Object)) {
+        $candidate = ConvertTo-SafeDepartmentFolderName -Department $dept
+        if ($usedFolders.ContainsKey($candidate) -and ($usedFolders[$candidate] -ine $dept)) {
+            $suffix = (Get-Sha256Hex -Bytes ([Text.Encoding]::UTF8.GetBytes($dept.ToLowerInvariant()))).Substring(0, 6).ToLowerInvariant()
+            $candidate = "${candidate}_$suffix"
+        }
+        $usedFolders[$candidate] = $dept
+        $folderByDept[$dept] = $candidate
+    }
+    return $folderByDept
 }
 
 function Assert-PublicTable {
