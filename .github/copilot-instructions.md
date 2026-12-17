@@ -27,20 +27,24 @@
    3. 依頼があるか、確認が取れたら、`.\scripts\Invoke-ReportPipeline.ps1 -Apply` を実行する。
    4. `output/summary/` の `latest-run.json` と、最新の `department-summary-*.md` を読み、利用上位 3 部門と、急に伸びた部門（あれば）について、日本語で所見を書く。数値は表のとおりに書き、表にない数値や個人の情報は、書かない。
    5. サーバー不要で開ける、単一の HTML のサマリー（`output/summary/latest-summary.html`）の場所を伝える。ダブルクリックで開ける。
-3. 「ハンズオンを始めたい」「初期設定して」「何から始めればいい？」と言われたら、1 ステップずつ対話で伴走する。
-   1. まず `.\scripts\Test-ReportEnvironment.ps1`（サインインなし）を実行して PC の状態を伝え、「① 架空サンプルで先に動きを見る（サインイン不要）」か「② 自分の環境に合わせて進める」かを確認する。
-   2. ②を進める場合、`config.json` がなければ `config.sample.json` をコピーして作成する。すでに確認①・②の結果が分かっていればそのプラン（A〜D）を採用し、これから確認する場合は **ブラウザーのサインイン画面を開く前に「確認①（レポート取得：普段管理センターでお使いの Exchange 管理者アカウント等）と、確認②（SharePoint 配置：普段の一般ユーザーアカウント等）を同じアカウントで行うか、別アカウントに分けるか」を必ず尋ねる**。回答に合わせて `.\scripts\Test-ReportEnvironment.ps1 -CheckGraph -DisconnectFirst`（別アカウントなら `-SwitchAccount` も付ける）を実行し、使えるプラン（A〜D）を明確に伝える。
-   3. プランが決まったら、下の「プランと必要な情報」表に従い、**そのプランに必要な項目だけを番号付きで案内・質問して**（不要な項目は聞かない）、`config.json` の更新と `data/dept-master.csv` の準備（手元のファイルがなければ `.\scripts\Get-DepartmentMaster.ps1 -Apply -Force` で Graph から Copilot ライセンス保有者の所属とライセンス数を一括取得できることも案内する）を手伝い、そのまま上記 2（dry-run → 確認後に本実行 → 所見作成）まで導く。
+3. 「はじめてです」「ハンズオンを始めたい」「初期設定して」「何から始めればいい？」（または公開 URL からのセットアップ開始）と言われたら、いきなりサインインや本実行へ進まず、次の順序で対話する。
+   1. まずサインインなしで `.\scripts\Test-ReportEnvironment.ps1` を実行し、この PC の状態（PowerShell バージョン、`Microsoft.Graph.Authentication` の有無、既存設定の有無）を短く伝える。
+   2. 次に、まだ決まっていない項目だけを番号付きでまとめてヒアリングする（`ask_user` ツールが使えれば優先して使う。すでに利用者が伝えた項目は聞き直さない）:
+      - **① 進め方**: 架空のサンプルデータで先に動きを見る（サインイン不要）か、実環境に合わせて設定するか
+      - **② レポートの取得方法**（実環境の場合）: Microsoft Graph で自動取得するか（プラン A・C）、管理センターから出力した CSV を `./input/` に入れるか（プラン B・D）。これから権限確認①・②を試す場合は、**ブラウザーを開く前に「確認①（レポート取得: Exchange 管理者やレポート閲覧者など）と確認②（SharePoint 配置: 普段の一般ユーザーなど）を同じアカウントで行うか、別アカウントに分けるか」を必ず尋ねて** `.\scripts\Test-ReportEnvironment.ps1 -CheckGraph -DisconnectFirst`（別アカウントなら `-SwitchAccount` も付与）を実行する
+      - **③ 所属情報（UPN と部門）の用意方法**: Microsoft Graph から有償 `Microsoft_365_Copilot` 保有者の所属とライセンス数を一括取得する（`masterSourceMode: "graph"`。あわせて所属空欄者を「隔離する（既定 `""`）」か「`未設定` などの部門名にする」かも確認する）か、手元の CSV・Excel を使うか（`masterSourceMode: "localCsv"`。別形式なら変換スクリプトを作る）
+      - **④ 部門別 CSV の配置先**: PC に同期した SharePoint（OneDrive）フォルダーのパス（`localPublishDirectory`、プラン C・D）か、SharePoint サイトの URL（`siteUrl`、プラン A・B）か、ローカル出力のみ（`prepareOnly`）か
+   3. 回答をもとに `config.json`（未作成なら `config.sample.json` から作成）を更新し、Graph 接続が必要な工程ではサインインするアカウントを事前に案内したうえで、上記 2（dry-run → 件数確認 → `-Apply` 本実行 → 所見作成と `latest-summary.html` 案内）まで導く。Graph で既存の同意済みスコープをそのまま使う場合は `-UseExistingConsent` を付ける。
 4. 「サンプルデータで試して」と言われたら、既存のファイルを上書きしないことを確認したうえで、未作成の `config.json`（`config.sample.json` から）、`data/dept-master.csv`（`data/dept-master.sample.csv` から）、`input/FastCopilotActivityUserDetail_sample.csv`（`data/sample-export.csv` から、input に CSV がない場合のみ）を用意し、`.\scripts\Invoke-ReportPipeline.ps1 -Apply -PublishMode prepareOnly` を実行して、生成されたサマリーと `output/summary/latest-summary.html` の開き方を案内する（Canvas が使える場合は `prepare_sample` アクションでもよい）。
 
 ## プランと必要な情報
 
-| プラン | 取得 | 配置 | 使う場面 | 利用者に用意してもらう情報（これ以外は不要） |
+| プラン | 取得 | 配置 | 使う場面 | 利用者に確認する項目（所属一覧は手元 CSV または Graph 一括取得のどちらか） |
 | --- | --- | --- | --- | --- |
-| A | Graph で自動取得 | Graph で SharePoint へ | 確認①②とも OK | ① 所属の一覧（UPN と部門）、② 配置先 SharePoint サイトの URL（`siteUrl`） |
-| B | `./input/` の手動 CSV | Graph で SharePoint へ | 確認①が NG、②が OK | ① 管理センターから出力した CSV（`./input/` に配置）、② 所属の一覧、③ 配置先 SharePoint サイトの URL（`siteUrl`） |
-| C | Graph で自動取得 | PC の同期フォルダー（`localPublishDirectory`） | 確認①が OK、②が NG | ① 所属の一覧、② SharePoint を同期した PC フォルダーのパス（`localPublishDirectory`） |
-| D | `./input/` の手動 CSV | PC の同期フォルダー | どちらも NG（Graph を使わない） | ① 管理センターから出力した CSV（`./input/` に配置）、② 所属の一覧、③ PC 同期フォルダーのパス（`localPublishDirectory`） |
+| A | Graph で自動取得 | Graph で SharePoint へ | 確認①②とも OK | ① 所属情報の取得方法（手元ファイル または Graph 一括取得）、② 配置先 SharePoint サイトの URL（`siteUrl`） |
+| B | `./input/` の手動 CSV | Graph で SharePoint へ | 確認①が NG、②が OK | ① 管理センターから出力した CSV（`./input/` に配置）、② 所属情報の取得方法、③ 配置先 SharePoint サイトの URL（`siteUrl`） |
+| C | Graph で自動取得 | PC の同期フォルダー（`localPublishDirectory`） | 確認①が OK、②が NG | ① 所属情報の取得方法（手元ファイル または Graph 一括取得）、② SharePoint を同期した PC フォルダーのパス（`localPublishDirectory`） |
+| D | `./input/` の手動 CSV | PC の同期フォルダー | どちらも NG（Graph を使わない） | ① 管理センターから出力した CSV（`./input/` に配置）、② 手元の所属一覧ファイル、③ PC 同期フォルダーのパス（`localPublishDirectory`） |
 
 確認①は `Reports.Read.All`（レポートの取得、HTTP ステータス）、確認②は `Files.ReadWrite.All`（ファイルの配置のサインイン）です。`config.json` の `sourceMode`、`publishMode` が `auto`（既定）なら、input に CSV があれば手動 CSV、同期フォルダーの設定があれば同期フォルダー、`siteUrl` があれば Graph、どれもなければ配置しない、の順で決まります。
 

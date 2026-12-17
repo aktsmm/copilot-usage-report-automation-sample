@@ -4,7 +4,22 @@ Microsoft 365 Copilot の利用状況レポートを、所属（部門）ごと�
 
 ## はじめての方へ（コマンドを覚えなくても大丈夫です）
 
-VS Code でこのフォルダーを開いたら、まずは **GitHub Copilot のチャット欄**に次のような一言を送ってみてください。必要な準備やコマンド実行を Copilot が案内・代行します。
+### 公開 URL から始める場合（スタートプロンプト）
+
+空の作業用フォルダーを VS Code で開き、**GitHub Copilot のチャット欄（Agent モード）**に次の文をそのまま貼り付けて送ると、リポジトリの取得・環境確認・必要な項目のヒアリングから自動で始まります（`git` がない PC でも ZIP で展開します）。
+
+```text
+空の作業用フォルダーを開いています。次のリポジトリをこのフォルダー直下に取得・展開して、セットアップと実行を対話で案内してください。
+https://github.com/aktsmm/copilot-usage-report-automation-sample
+
+1. git が使えれば `git clone https://github.com/aktsmm/copilot-usage-report-automation-sample.git .`、git が無ければ PowerShell で `https://github.com/aktsmm/copilot-usage-report-automation-sample/archive/refs/heads/main.zip` をダウンロードして、中身をこのフォルダー直下に展開してください。
+2. 展開したら、最初に `.github/copilot-instructions.md` と `README.md` を読み、個人情報の保護ルール（CSV 内のメールアドレスや氏名をチャットやターミナルに一切出さないこと）を守ってください。
+3. まずサインインなしで `.\scripts\Test-ReportEnvironment.ps1` を実行してこの PC の状態を伝え、そのあと必要な設定項目（①架空サンプルで試すか実環境で進めるか、②レポート取得方法、③所属情報・ライセンス数の取得方法、④配置先）を番号付きでヒアリングして進めてください。
+```
+
+### すでにこのフォルダーを VS Code で開いている場合
+
+まずは **GitHub Copilot のチャット欄**に次のような一言を送ってみてください。必要な準備やコマンド実行を Copilot が案内・代行します。
 
 - **まずは手元の架空データで動きを見たいとき**（サインイン不要・安全）
   `サンプルデータで試して`
