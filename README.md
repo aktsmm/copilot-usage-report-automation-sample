@@ -50,7 +50,7 @@ https://github.com/aktsmm/copilot-usage-report-automation-sample
 
 | # | 使い方 | 内容 |
 | --- | --- | --- |
-| ① | Workspace Canvas でボタンを押す | VS Code で、Canvas に対応した GitHub Copilot（`.github/extensions/m365-copilot-report-studio`）を使い、「キャンバス開いて」と頼む。画面のボタンで、確認（dry-run）、本実行、設定の保存、権限チェックができる。個人名・メールアドレスは、画面に出ない |
+| ① | Workspace Canvas でボタンを押す | VS Code で、Canvas に対応した GitHub Copilot（`.github/extensions/m365-copilot-report-studio`）を使い、「キャンバス開いて」と頼む。初回に設定と `.env`（アカウント自動切替）を画面から保存すれば設定欄は自動で折りたたまれ、次回からは最上部の「▶ 今月分を本実行」ボタン 1 つで実行し、「サマリー HTML を開く」ですぐ閲覧できる。個人名・生のメールアドレスは画面に出ない |
 | ② | Copilot のチャットに「新しい CSV 入れたよ」と頼む | `.github/copilot-instructions.md` に従い、Copilot が、`./input/` の最新の CSV を確認し、`Invoke-ReportPipeline.ps1`（まず dry-run、依頼があれば `-Apply`）を実行して、サマリーの所見を日本語で示す。Canvas が使えない環境でも、PowerShell だけで完走する |
 | ③ | PowerShell で `Invoke-ReportPipeline.ps1` を実行する | 下の「実際の環境で使う」を参照 |
 
@@ -243,6 +243,7 @@ Invoke-Pester ./tests                      # PowerShell 7（Pester 5.5 以上）
 
 ```text
 output/summary の最新の department-summary-*.md を読んで、次の形で所見を作ってください。
+- ライセンスの割り当て状況（あれば）を 1 文で
 - 利用部門の上位 3 と、その特徴（1 人あたりのプロンプト数、利用のあった人数の割合）を、各 1〜2 文で
 - 前回から急に伸びた部門があれば、その部門と考えられる理由の候補（推測と分かるように）
 - 数値は、表のとおりに書き、表にない数値や個人の情報は、書かないこと
@@ -250,7 +251,7 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
 
 ## 動作確認の状況
 
-- 架空のデータでの自動テスト: PowerShell 7.6（Pester 6.2.0、56 件）および Windows PowerShell 5.1（`tests/Invoke-Ps51Verification.ps1`、41 項目）で通過、両環境の出力 CSV・HTML の SHA-256 一致を確認（Pester 5.5 は未確認）
+- 架空のデータでの自動テスト: PowerShell 7.6（Pester 6.2.0、59 件）および Windows PowerShell 5.1（`tests/Invoke-Ps51Verification.ps1`、47 項目）で通過、両環境の出力 CSV・HTML の SHA-256 一致を確認（Pester 5.5 は未確認）
 - 5 万行台の規模（52,114 行 × 20 列の合成データ。UPN と表示名は架空。`ABE`、`BABA`、`IT`、日本語の部門名を含む）の一気通貫（同期フォルダーへの配置）は、このリポジトリの作者の PC（Windows）で、PowerShell 7.6（約 17 秒）および Windows PowerShell 5.1（約 14 秒）の双方で完了しました（実行環境の速度で、前後します）。
 - Workspace Canvas（`.github/extensions/m365-copilot-report-studio`）は、`pwsh` がある環境では PowerShell 7 を、`pwsh` がない Windows 環境では自動的に `powershell.exe`（Windows PowerShell 5.1）へ切り替えて実行できることを確認しました。
 - 検証用の Microsoft Entra テナント（架空のデータ）で、実行者（レポート閲覧者のロール）として、プラン A〜D を、通しで確認しました（デバイスコード方式のサインイン。各 1〜2 回の観測）。
@@ -259,7 +260,7 @@ output/summary の最新の department-summary-*.md を読んで、次の形で�
   - プラン C: Graph で取得し、同期フォルダー（ローカルのフォルダー）へ配置。2 回実行して、ファイル数とハッシュが同一。
   - プラン D: Microsoft.Graph.Authentication を読み込めない状態で、CSV の取り込みから同期フォルダーへの配置まで、サインインなしで完走。
 - 確認②（`Files.ReadWrite.All`）は、検証用テナントでは、組織全体の同意がないと、非管理者の実行者のサインインがブロックされました（[docs/permissions.md](docs/permissions.md)）。
-- Workspace Canvas（`.github/extensions/m365-copilot-report-studio`）は、Node 単体と、Canvas に対応した GitHub Copilot のホストで、読み込み、開く、アクション、同じ `instanceId` での再オープン、不正な要求の拒否（トークンなし、`Origin` や `Host` が違う、許可されていない設定項目）を確認しました。画面（ブラウザーの描画）の見た目は、確認していません。
+- Workspace Canvas（`.github/extensions/m365-copilot-report-studio`）は、Node 単体・Canvas 対応ホスト・ブラウザー描画で、読み込み、開く、アクション、同じ `instanceId` での再オープン、設定保存後の折りたたみと「▶ 今月分を本実行」1 クリック導線、`.env` アカウント保存（画面には設定有無のみ表示し生メールアドレスは非表示）、`/latest-summary.html` 閲覧、不正な要求の拒否（トークンなし、`Origin` や `Host` が違う、許可されていない設定項目）を架空データで確認しました。
 - 未確認: 通常のブラウザー方式のサインイン、502 の再試行の実動作、`Sites.Selected` での配置（今回のコードでは、未再確認）、利用者の環境（権限、条件付きアクセス、匿名化の設定、同意のポリシー）、Canvas に対応していない VS Code 以外の環境での Canvas。利用の前に、[docs/permissions.md](docs/permissions.md) の確認を行ってください。
 - 既知の注意:
   - デバイスコード方式では、`tenantId` を指定すると、最初の Graph 呼び出しが失敗する場合がありました（`tenantId` を外すと成功）。通常のブラウザー方式では未確認です。
