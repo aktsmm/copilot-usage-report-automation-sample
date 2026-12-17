@@ -60,6 +60,21 @@
             <option value="prepareOnly">prepareOnly（配置しない）</option>
           </select>
         </label>
+        <label>所属一覧・ライセンス数の取得元（masterSourceMode）
+          <select name="masterSourceMode">
+            <option value="localCsv">localCsv（手元の data/dept-master.csv を使う）</option>
+            <option value="graph">graph（Graph から有償ライセンス保有者と割当数を一括取得）</option>
+          </select>
+        </label>
+        <label>Graph 所属取得のサインイン同意（useExistingConsent）
+          <select name="useExistingConsent">
+            <option value="false">false（User.Read.All 等を明示してサインイン）</option>
+            <option value="true">true（テナントで既に同意済みのスコープをそのまま使用）</option>
+          </select>
+        </label>
+        <label>所属（Department）が空欄の人の扱い（emptyDepartmentLabel）
+          <input name="emptyDepartmentLabel" type="text" maxlength="60" placeholder="空のままなら隔離 CSV へ分離（例: 未設定）">
+        </label>
         <label>配置先サイトの URL（siteUrl）
           <input name="siteUrl" type="text" maxlength="300" placeholder="https://contoso.sharepoint.com/sites/report-destination">
         </label>

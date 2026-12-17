@@ -44,7 +44,8 @@ if ((Test-Path -LiteralPath $OutputPath) -and -not $Force) {
 $outputDirectory = Split-Path -Parent $OutputPath
 if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) { [void](New-Item -ItemType Directory -Path $outputDirectory) }
 
-[void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst)
+$accountHint = Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $ConfigPath
+[void](Connect-ReportGraph -Config $config -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst -AccountHint $accountHint)
 $response = Invoke-ReportGraphRequest -Uri "/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
 if ($response.Status -ne 200) {
     throw "レポートの取得に失敗しました（HTTP $($response.Status)）。ロール（レポート閲覧者など）と、管理者の同意を確認してください。"

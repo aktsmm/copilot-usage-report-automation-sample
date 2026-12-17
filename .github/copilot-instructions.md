@@ -9,12 +9,13 @@
 
 ## 個人情報の扱い（最優先）
 
-次のファイルの中身（UPN、表示名の行）を、チャットの応答、プロンプト、ツールの出力に出さないでください。読み取って要約することも、しません。ファイル名・行数・更新日時・件数だけを扱います。
+次のファイルの中身（UPN、表示名の行、アカウント指定値）を、チャットの応答、プロンプト、ツールの出力に出さないでください。読み取って要約することも、しません。ファイル名・行数・更新日時・件数・設定有無だけを扱います。
 
 - `input/*.csv`
 - `output/copilot-usage-user-detail-d28.csv`
 - `output/quarantine/*.csv`
 - `data/dept-master.csv`
+- `.env`（利用者が自分のサインイン用メールアドレスを書くローカル設定ファイル）
 
 参照してよいのは、集計済みの `output/summary/`（`latest-run.json`、`department-summary-*.md`、`department-stats-*.json`）と、公開前の検査を通った `output/department-reports/` だけです。`terminal` の出力にも、上の 4 種類の中身が出る操作（`Get-Content`、`head`、`Import-Csv` の表示など）を、しないでください。
 
@@ -34,7 +35,9 @@
       - **② レポートの取得方法**（実環境の場合）: Microsoft Graph で自動取得するか（プラン A・C）、管理センターから出力した CSV を `./input/` に入れるか（プラン B・D）。これから権限確認①・②を試す場合は、**ブラウザーを開く前に「確認①（レポート取得: Exchange 管理者やレポート閲覧者など）と確認②（SharePoint 配置: 普段の一般ユーザーなど）を同じアカウントで行うか、別アカウントに分けるか」を必ず尋ねて** `.\scripts\Test-ReportEnvironment.ps1 -CheckGraph -DisconnectFirst`（別アカウントなら `-SwitchAccount` も付与）を実行する
       - **③ 所属情報（UPN と部門）の用意方法**: Microsoft Graph から有償 `Microsoft_365_Copilot` 保有者の所属とライセンス数を一括取得する（`masterSourceMode: "graph"`。あわせて所属空欄者を「隔離する（既定 `""`）」か「`未設定` などの部門名にする」かも確認する）か、手元の CSV・Excel を使うか（`masterSourceMode: "localCsv"`。別形式なら変換スクリプトを作る）
       - **④ 部門別 CSV の配置先**: PC に同期した SharePoint（OneDrive）フォルダーのパス（`localPublishDirectory`、プラン C・D）か、SharePoint サイトの URL（`siteUrl`、プラン A・B）か、ローカル出力のみ（`prepareOnly`）か
-   3. 回答をもとに `config.json`（未作成なら `config.sample.json` から作成）を更新し、Graph 接続が必要な工程ではサインインするアカウントを事前に案内したうえで、上記 2（dry-run → 件数確認 → `-Apply` 本実行 → 所見作成と `latest-summary.html` 案内）まで導く。Graph で既存の同意済みスコープをそのまま使う場合は `-UseExistingConsent` を付ける。
+   3. 回答をもとに `config.json`（未作成なら `config.sample.json` から作成）を更新する。Graph を使う工程で複数のアカウント（例: 所属取得用の通常アカウントと、レポート取得用の Exchange 管理者アカウント）を使い分ける場合は、`.env`（未作成なら `.env.sample` からコピー）への記入方法、または利用者自身がターミナルで実行できる次の環境変数設定コマンド（プレースホルダーのまま提示し、実際のメールアドレスをチャットで聞き出さない）を案内してから、上記 2（dry-run → 件数確認 → `-Apply` 本実行 → 所見作成と `latest-summary.html` 案内）まで導く:
+      `Set-Content -LiteralPath .env -Encoding UTF8 -Value @("COPILOT_MASTER_ACCOUNT=<所属取得用UPN>", "COPILOT_REPORT_ACCOUNT=<レポート取得用UPN>", "COPILOT_PUBLISH_ACCOUNT=")`
+      （設定すると `Connect-MgGraph -LoginHint` による自動選択・別アカウント時の自動切断・同一アカウント時の再サインイン省略が働く。既存の同意済みスコープを使う場合は `useExistingConsent: true` または `-UseExistingConsent` を使う）
 4. 「サンプルデータで試して」と言われたら、既存のファイルを上書きしないことを確認したうえで、未作成の `config.json`（`config.sample.json` から）、`data/dept-master.csv`（`data/dept-master.sample.csv` から）、`input/FastCopilotActivityUserDetail_sample.csv`（`data/sample-export.csv` から、input に CSV がない場合のみ）を用意し、`.\scripts\Invoke-ReportPipeline.ps1 -Apply -PublishMode prepareOnly` を実行して、生成されたサマリーと `output/summary/latest-summary.html` の開き方を案内する（Canvas が使える場合は `prepare_sample` アクションでもよい）。
 
 ## プランと必要な情報

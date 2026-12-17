@@ -42,6 +42,7 @@ function renderBadges(status) {
   badges.replaceChildren();
   badges.append(el("span", { class: "badge plan", textContent: PLAN_TEXT[status.resolved.plan] || status.resolved.plan }));
   badges.append(el("span", { class: "badge", textContent: `取得元: ${status.resolved.source}` }));
+  badges.append(el("span", { class: "badge", textContent: `所属取得: ${status.config.masterSourceMode || "localCsv"}` }));
   badges.append(el("span", { class: "badge", textContent: `配置先: ${status.resolved.publish}` }));
 }
 
@@ -58,7 +59,16 @@ function renderInput(status) {
     add("input の CSV", "なし（管理センターの CSV を ./input に入れると、手動 CSV のプランが使えます）");
   }
   add("config.json", status.configExists ? "あり" : "なし（「サンプルデータでお試し準備」または下の「設定を保存」で作れます）");
-  add("所属の一覧（dept-master.csv）", status.masterExists ? "あり" : "なし（「サンプルデータでお試し準備」で架空サンプルを作れます）");
+  if (status.config.masterSourceMode === "graph") {
+    add("所属の一覧（dept-master.csv）", `Graph から一括取得（現在ファイル: ${status.masterExists ? "あり" : "本実行時に自動生成"}）`);
+  } else {
+    add("所属の一覧（dept-master.csv）", status.masterExists ? "あり" : "なし（「サンプルデータでお試し準備」で架空サンプルを作れます）");
+  }
+  if (status.accountHints) {
+    const h = status.accountHints;
+    const hintText = `所属取得=${h.master ? "設定あり ✓" : "未設定"} ／ レポート取得=${h.report ? "設定あり ✓" : "未設定"} ／ SPO配置=${h.publish ? "設定あり ✓" : "未設定"}`;
+    add("アカウント自動選択（.env / 環境変数）", h.master || h.report || h.publish ? hintText : `${hintText}（.env に書くと LoginHint と自動切替が有効になります）`);
+  }
   add("推奨・現在のプラン", PLAN_TEXT[status.resolved.plan] || status.resolved.plan);
   if (status.latestCheck) add("直近の権限チェック", `${status.latestCheck.checkedAt}（推奨: ${status.latestCheck.recommendedPlan}）`);
 }
@@ -115,6 +125,15 @@ function renderResult(status) {
   body.append(el("p", { class: "message " + (run.countsMatch ? "ok" : "error"), textContent: `総件数 ${fmt(run.inputRows)} = 公開 ${fmt(run.publicRows)} + 隔離 ${fmt(run.quarantineCount)}　${check}` }));
   if (run.quarantineCount > 0) body.append(el("p", { class: "muted", textContent: "隔離した行（所属の一覧にない、部門が空、UPN の重複など）は、公開されません。隔離 CSV は、output/quarantine に残ります（個人情報を含むため、共有しないでください）。" }));
 
+  if (Array.isArray(run.licenses) && run.licenses.length) {
+    body.append(el("h3", { textContent: "ライセンスの割り当て状況" }));
+    const lcards = el("div", { class: "cards" });
+    for (const lic of run.licenses) {
+      lcards.append(el("div", { class: "card" }, el("b", { textContent: lic.skuPartNumber }), el("span", { textContent: `有効 ${fmt(lic.enabledUnits)} ／ 割当済 ${fmt(lic.consumedUnits)} ／ 未割当 ${fmt(lic.availableUnits)}（${lic.assignmentRatePercent}%）` })));
+    }
+    body.append(lcards);
+  }
+
   if (run.top.length) {
     body.append(el("h3", { textContent: "利用上位 3 部門" }));
     const cards = el("div", { class: "cards" });
@@ -153,7 +172,9 @@ function renderChecks(status) {
 function fillForm(status) {
   const form = $("configForm");
   if (form.dataset.dirty === "1") return;
-  for (const [key, value] of Object.entries(status.config)) { if (form.elements[key]) form.elements[key].value = value; }
+  for (const [key, value] of Object.entries(status.config)) {
+    if (form.elements[key]) form.elements[key].value = typeof value === "boolean" ? String(value) : value;
+  }
 }
 
 function render(status) {
@@ -212,7 +233,16 @@ $("configForm").addEventListener("submit", async (event) => {
   const f = $("configForm").elements;
   const minUsers = Number(f.minUsers.value);
   try {
-    render(await api("/api/config", { sourceMode: f.sourceMode.value, publishMode: f.publishMode.value, siteUrl: f.siteUrl.value.trim(), localPublishDirectory: f.localPublishDirectory.value.trim(), minUsers }));
+    render(await api("/api/config", {
+      sourceMode: f.sourceMode.value,
+      publishMode: f.publishMode.value,
+      masterSourceMode: f.masterSourceMode.value,
+      useExistingConsent: f.useExistingConsent.value === "true",
+      emptyDepartmentLabel: f.emptyDepartmentLabel.value.trim(),
+      siteUrl: f.siteUrl.value.trim(),
+      localPublishDirectory: f.localPublishDirectory.value.trim(),
+      minUsers,
+    }));
     $("configForm").dataset.dirty = "0";
     setMessage("configMessage", "設定を保存しました。", "ok");
   } catch (error) { setMessage("configMessage", error.message, "error"); }

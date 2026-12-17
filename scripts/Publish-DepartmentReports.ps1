@@ -194,7 +194,8 @@ try {
     if ([string]::IsNullOrWhiteSpace($config.SiteUrl) -or $config.SiteUrl -match 'contoso\.sharepoint\.com') {
         throw 'config.json の siteUrl に、配置先のサイトの URL を書いてください。'
     }
-    [void](Connect-ReportGraph -Config $config -Scopes $config.UploadScopes -DisconnectFirst:$DisconnectFirst)
+    $accountHint = Get-ConfiguredAccountHint -Purpose 'Publish' -ConfigPath $ConfigPath
+    [void](Connect-ReportGraph -Config $config -Scopes $config.UploadScopes -DisconnectFirst:$DisconnectFirst -AccountHint $accountHint)
 
     $phase = 'SitePreflight'
     $siteUri = [uri]$config.SiteUrl

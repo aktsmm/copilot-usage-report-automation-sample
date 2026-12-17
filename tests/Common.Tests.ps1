@@ -656,4 +656,43 @@ Describe 'Get-DepartmentMaster（Graph からのライセンス集計・所属�
     }
 }
 
+Describe 'アカウント自動選択・自動切り替え（.env / 環境変数 + LoginHint）' {
+    It '.env から用途別アカウントを読み取り、一致時は再サインイン省略・不一致時は自動 Disconnect して LoginHint を渡す' {
+        $dir = New-TempDirectory
+        $cfgPath = Join-Path $dir 'config.json'
+        '{}' | Set-Content -LiteralPath $cfgPath -Encoding UTF8
+        [IO.File]::WriteAllText((Join-Path $dir '.env'), "COPILOT_MASTER_ACCOUNT=user01@contoso.example`r`nCOPILOT_REPORT_ACCOUNT=admin01@contoso.example`r`n", [Text.UTF8Encoding]::new($false))
+
+        Get-ConfiguredAccountHint -Purpose 'Master' -ConfigPath $cfgPath | Should -Be 'user01@contoso.example'
+        Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $cfgPath | Should -Be 'admin01@contoso.example'
+        Get-ConfiguredAccountHint -Purpose 'Publish' -ConfigPath $cfgPath | Should -Be ''
+
+        # (1) 既に同じアカウント＆スコープで接続中なら Connect-MgGraph を呼ばずスキップする
+        Mock Connect-MgGraph { param($Scopes, $LoginHint, [switch]$NoWelcome) } -ModuleName Common
+        Mock Disconnect-MgGraph { } -ModuleName Common
+        Mock Set-MgGraphOption { param([bool]$DisableLoginByWAM) } -ModuleName Common
+        Mock Get-MgContext { [pscustomobject]@{ Account = 'admin01@contoso.example'; TenantId = ''; Scopes = @('Reports.Read.All') } } -ModuleName Common
+
+        $ctx1 = Connect-ReportGraph -Config ([pscustomobject]@{ TenantId = ''; DisableWam = $true }) -Scopes @('Reports.Read.All') -AccountHint 'admin01@contoso.example'
+        $ctx1.Account | Should -Be 'admin01@contoso.example'
+        Should -Not -Invoke Connect-MgGraph -ModuleName Common
+        Should -Not -Invoke Disconnect-MgGraph -ModuleName Common
+
+        # (2) 別のアカウント（user01）で接続中に admin01 を要求したら、自動で Disconnect してから Connect する
+        $global:MockCurrentAccount = 'user01@contoso.example'
+        try {
+            Mock Get-MgContext { [pscustomobject]@{ Account = $global:MockCurrentAccount; TenantId = ''; Scopes = @('Reports.Read.All') } } -ModuleName Common
+            Mock Connect-MgGraph { param($Scopes, $LoginHint, [switch]$NoWelcome) $global:MockCurrentAccount = 'admin01@contoso.example' } -ModuleName Common
+
+            $ctx2 = Connect-ReportGraph -Config ([pscustomobject]@{ TenantId = ''; DisableWam = $true }) -Scopes @('Reports.Read.All') -AccountHint 'admin01@contoso.example'
+            $ctx2.Account | Should -Be 'admin01@contoso.example'
+            Should -Invoke Disconnect-MgGraph -ModuleName Common -Times 1 -Exactly
+            Should -Invoke Connect-MgGraph -ModuleName Common -Times 1 -Exactly
+        } finally {
+            Remove-Variable -Name MockCurrentAccount -Scope Global -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+
 

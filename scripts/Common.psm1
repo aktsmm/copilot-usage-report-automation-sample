@@ -202,6 +202,7 @@ function Get-ReportConfig {
         CopilotSkuPartNumbers = @(& $getArray 'copilotSkuPartNumbers' @('Microsoft_365_Copilot'))
         EmptyDepartmentLabel = $emptyDeptLabel
         MasterSourceMode = $masterSourceMode
+        UseExistingConsent = [bool](& $get 'useExistingConsent' $false)
         DataDirectory = Resolve-RepoPath ([string](& $get 'dataDirectory' './output'))
         MasterPath   = Resolve-RepoPath ([string](& $get 'masterPath' './data/dept-master.csv'))
         MinUsers     = $minUsers
@@ -288,6 +289,59 @@ function Get-PublicHeaders {
     @(@($Columns.name) | Where-Object { $_ -cnotin @('Display Name', 'User Principal Name') }) + @('Department', 'Anonymous ID')
 }
 
+function Get-DotEnvMap {
+    [CmdletBinding()]
+    param([string]$ConfigPath)
+    $candidates = [Collections.Generic.List[string]]::new()
+    if (-not [string]::IsNullOrWhiteSpace($ConfigPath)) {
+        $cfgDir = Split-Path -Parent ([IO.Path]::GetFullPath($ConfigPath))
+        if ($cfgDir) { $candidates.Add((Join-Path $cfgDir '.env')) }
+    }
+    $candidates.Add((Join-Path (Get-RepoRoot) '.env'))
+    $map = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($envFile in $candidates) {
+        if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) { continue }
+        foreach ($rawLine in [IO.File]::ReadAllLines($envFile, [Text.Encoding]::UTF8)) {
+            $line = $rawLine.TrimStart([char]0xFEFF).Trim()
+            if ($line.Length -eq 0 -or $line.StartsWith('#')) { continue }
+            $eq = $line.IndexOf('=')
+            if ($eq -le 0) { continue }
+            $key = $line.Substring(0, $eq).Trim()
+            $val = $line.Substring($eq + 1).Trim()
+            if (($val.StartsWith('"') -and $val.EndsWith('"')) -or ($val.StartsWith("'") -and $val.EndsWith("'"))) {
+                if ($val.Length -ge 2) { $val = $val.Substring(1, $val.Length - 2).Trim() }
+            }
+            if (-not $map.ContainsKey($key)) { $map[$key] = $val }
+        }
+        break
+    }
+    return $map
+}
+
+function Get-ConfiguredAccountHint {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ValidateSet('Master', 'Report', 'Publish')][string]$Purpose,
+        [string]$ConfigPath
+    )
+    $varName = switch ($Purpose) {
+        'Master'  { 'COPILOT_MASTER_ACCOUNT' }
+        'Report'  { 'COPILOT_REPORT_ACCOUNT' }
+        'Publish' { 'COPILOT_PUBLISH_ACCOUNT' }
+    }
+    $value = [string][Environment]::GetEnvironmentVariable($varName)
+    if ([string]::IsNullOrWhiteSpace($value)) {
+        $dotEnv = Get-DotEnvMap -ConfigPath $ConfigPath
+        if ($dotEnv.ContainsKey($varName)) { $value = [string]$dotEnv[$varName] }
+    }
+    $value = $value.Trim()
+    if ($value.Length -eq 0) { return '' }
+    if ($value -notmatch '^[^\s"''<>@]+@[^\s"''<>@]+\.[^\s"''<>@]+$') {
+        throw "アカウント指定（$varName）の形式が正しくありません。メールアドレス（UPN）を設定するか、空欄にしてください。"
+    }
+    return $value
+}
+
 function Test-GraphScopeSatisfied {
     param([string]$RequestedScope, [string[]]$GrantedScopes)
     if ($GrantedScopes -contains $RequestedScope) { return $true }
@@ -303,6 +357,9 @@ function Connect-ReportGraph {
     .SYNOPSIS
     実行者本人のブラウザーサインインで Microsoft Graph に接続し、必要なスコープが付いていることを確認する。
     -DisconnectFirst で、既存の接続（トークン）を捨ててからサインインする（取得と配置で、アカウントを切り替えるとき）。
+    -AccountHint（または環境変数 / .env）がある場合:
+      ・すでに同じアカウントと必要なスコープで接続済みなら、再サインインを省略する。
+      ・別のアカウントで接続中なら、自動で切断してから LoginHint 付きでサインインする。
     -UseExistingConsent を付けると、-Scopes を指定せず既に同意済みのスコープでサインインする。
     #>
     [CmdletBinding()]
@@ -310,24 +367,55 @@ function Connect-ReportGraph {
         [Parameter(Mandatory)]$Config,
         [AllowEmptyCollection()][string[]]$Scopes = @(),
         [switch]$DisconnectFirst,
-        [switch]$UseExistingConsent
+        [switch]$UseExistingConsent,
+        [string]$AccountHint = ''
     )
     if (-not (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue)) {
         throw 'Microsoft Graph PowerShell SDK がありません。Install-Module Microsoft.Graph.Authentication -Scope CurrentUser を実行してください。'
     }
-    if ($DisconnectFirst -and (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue)) {
+    $effectiveScopes = @($Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    $hint = $AccountHint.Trim()
+
+    $existing = $null
+    try { $existing = Get-MgContext -ErrorAction SilentlyContinue } catch { $existing = $null }
+    $existingAccount = if ($null -ne $existing -and $null -ne $existing.PSObject.Properties['Account']) { ([string]$existing.Account).Trim() } else { '' }
+
+    $mustDisconnect = [bool]$DisconnectFirst
+    if (-not $mustDisconnect -and $hint -and $existingAccount -and ($existingAccount -ine $hint)) {
+        $mustDisconnect = $true
+    }
+
+    if (-not $mustDisconnect -and $hint -and $existingAccount -and ($existingAccount -ieq $hint)) {
+        $tenantOk = (-not $Config.TenantId) -or ($existing.TenantId -eq $Config.TenantId)
+        $scopesOk = $true
+        if (-not $UseExistingConsent -and $effectiveScopes.Count -gt 0) {
+            $grantedExisting = @($existing.Scopes)
+            $missingExisting = @($effectiveScopes | Where-Object { -not (Test-GraphScopeSatisfied -RequestedScope $_ -GrantedScopes $grantedExisting) })
+            $scopesOk = ($missingExisting.Count -eq 0)
+        }
+        if ($tenantOk -and $scopesOk) {
+            return $existing
+        }
+    }
+
+    if ($mustDisconnect -and (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue)) {
         try { [void](Disconnect-MgGraph -ErrorAction Stop) } catch { Write-Verbose '切断する接続は、ありませんでした。' }
     }
     $wam = $Config.PSObject.Properties['DisableWam']
     if ($null -ne $wam -and $wam.Value -and (Get-Command Set-MgGraphOption -ErrorAction SilentlyContinue)) {
         try { Set-MgGraphOption -DisableLoginByWAM $true -ErrorAction Stop } catch { Write-Verbose 'WAM の無効化は、この SDK のバージョンでは使えません。' }
     }
-    $effectiveScopes = @($Scopes | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $connect = @{ NoWelcome = $true; ErrorAction = 'Stop' }
     if (-not $UseExistingConsent -and $effectiveScopes.Count -gt 0) {
         $connect.Scopes = $effectiveScopes
     }
     if ($Config.TenantId) { $connect.TenantId = $Config.TenantId }
+    if ($hint) {
+        $connectCmd = Get-Command Connect-MgGraph -ErrorAction SilentlyContinue
+        if ($null -ne $connectCmd -and $null -ne $connectCmd.Parameters -and $connectCmd.Parameters.ContainsKey('LoginHint')) {
+            $connect.LoginHint = $hint
+        }
+    }
     try { Connect-MgGraph @connect | Out-Null }
     catch {
         throw ("サインインに失敗しました: {0} 「管理者の承認が必要」の画面で止まった場合は、アプリへの管理者の同意がありません（docs/permissions.md の「管理者が同意する方法」を参照）。" -f $_.Exception.Message)
@@ -335,6 +423,13 @@ function Connect-ReportGraph {
     $context = Get-MgContext
     if ($Config.TenantId -and $context.TenantId -ne $Config.TenantId) {
         throw '接続したテナントが、config.json の tenantId と一致しません。'
+    }
+    $signedInAccount = if ($null -ne $context -and $null -ne $context.PSObject.Properties['Account']) { ([string]$context.Account).Trim() } else { '' }
+    if ($hint -and $signedInAccount -and ($signedInAccount -ine $hint)) {
+        if (Get-Command Disconnect-MgGraph -ErrorAction SilentlyContinue) {
+            try { [void](Disconnect-MgGraph -ErrorAction SilentlyContinue) } catch { }
+        }
+        throw '環境変数または .env で指定されたアカウントと異なるアカウントでサインインされました。アカウント設定を確認して再実行してください。'
     }
     if (-not $UseExistingConsent -and $effectiveScopes.Count -gt 0) {
         $granted = @($context.Scopes)

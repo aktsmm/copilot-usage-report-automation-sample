@@ -117,6 +117,10 @@ try {
     [IO.File]::WriteAllText((Join-Path $tempRoot 'config.json'), ($configObj | ConvertTo-Json -Depth 5), [Text.UTF8Encoding]::new($false))
     $configPath = Join-Path $tempRoot 'config.json'
 
+    [IO.File]::WriteAllText((Join-Path $tempRoot '.env'), "COPILOT_MASTER_ACCOUNT=master@contoso.example`r`nCOPILOT_REPORT_ACCOUNT=report-admin@contoso.example`r`n", [Text.UTF8Encoding]::new($false))
+    Assert-True ((Get-ConfiguredAccountHint -Purpose 'Master' -ConfigPath $configPath) -ceq 'master@contoso.example') '.env から Master アカウントヒントが読めること'
+    Assert-True ((Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $configPath) -ceq 'report-admin@contoso.example') '.env から Report アカウントヒントが読めること'
+
     $dryMaster = & (Join-Path $repoRoot 'scripts\Get-DepartmentMaster.ps1') -ConfigPath $configPath 6>$null
     Assert-True ($dryMaster.State -eq 'DryRun') 'Get-DepartmentMaster.ps1 の dry-run が成功すること'
 
@@ -124,8 +128,8 @@ try {
     if ($PSVersionTable.PSEdition -eq 'Desktop') { Add-Type -AssemblyName System.Net.Http }
     $mockMasterPath = Join-Path $tempRoot 'data\graph-fetched-master.csv'
     $global:MockGraphCalls = 0
-    Set-Item -Path 'function:global:Connect-MgGraph' -Value { param($Scopes, $TenantId, [switch]$NoWelcome) }
-    Set-Item -Path 'function:global:Get-MgContext' -Value { [pscustomobject]@{ TenantId = ''; Scopes = @('Directory.Read.All') } }
+    Set-Item -Path 'function:global:Connect-MgGraph' -Value { param($Scopes, $TenantId, $LoginHint, [switch]$NoWelcome) }
+    Set-Item -Path 'function:global:Get-MgContext' -Value { [pscustomobject]@{ Account = 'master@contoso.example'; TenantId = ''; Scopes = @('Directory.Read.All') } }
     Set-Item -Path 'function:global:Set-MgGraphOption' -Value { param([bool]$DisableLoginByWAM) }
     Set-Item -Path 'function:global:Disconnect-MgGraph' -Value { }
     Set-Item -Path 'function:global:Invoke-MgGraphRequest' -Value {
@@ -146,6 +150,7 @@ try {
         Assert-True (Test-Path -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.json') -PathType Leaf) 'license-summary.json が作成されること'
         Remove-Item -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.json') -Force
         Remove-Item -LiteralPath (Join-Path $tempRoot 'output\summary\license-summary.md') -Force
+        Remove-Item -LiteralPath (Join-Path $tempRoot '.env') -Force
     } finally {
         Remove-Variable -Name MockGraphCalls -Scope Global -ErrorAction SilentlyContinue
         foreach ($fn in @('Connect-MgGraph', 'Get-MgContext', 'Set-MgGraphOption', 'Disconnect-MgGraph', 'Invoke-MgGraphRequest')) {

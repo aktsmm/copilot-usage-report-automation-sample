@@ -168,9 +168,21 @@ Invoke-Pester ./tests                      # PowerShell 7（Pester 5.5 以上）
    | `dataDirectory` | 保存先。既定は `./output` |
    | `masterPath` | 所属の一覧。既定は `./data/dept-master.csv` |
    | `masterSourceMode` | 所属一覧の取得元。`localCsv`（既定。手元の CSV を使う）または `graph`（本実行時に Graph からライセンス保有者の所属一覧とライセンス数を一括取得する） |
+   | `useExistingConsent` | `masterSourceMode` が `graph` のとき、引数なし `Connect-MgGraph` と同じ「既に同意済みのスコープ」でサインインするかどうか。既定は `false` |
    | `copilotSkuPartNumbers` | `masterSourceMode` が `graph`（または `Get-DepartmentMaster.ps1`）のときに絞り込むライセンス名。既定は `["Microsoft_365_Copilot"]` |
    | `emptyDepartmentLabel` | Graph から取得した所属（`Department`）が空欄のユーザーに付ける部門名。既定は `""`（空のまま出力し、公開前検査で隔離側に回す。`"未設定"` や `"Not Found"` などを指定すると、その部門名として出力できる） |
    | `minUsers` | 利用者がこの人数に満たない部門は、サマリーの順位と比較から除く。既定は 3 |
+
+   **【複数アカウントを使い分ける場合の自動選択・自動切り替え設定（任意・推奨）】**
+   所属取得（普段のアカウント）とレポート取得（Exchange 管理者やレポート閲覧者アカウント）のようにサインインするアカウントが異なる場合、`.env.sample` を `.env` にコピーしてメールアドレスを書いておく（または下の PowerShell コマンドを実行する）と、ブラウザーでのアカウント自動選択（`-LoginHint`）・工程間の自動切り替え・同一アカウント時の再サインイン省略が自動で働きます（`.env` は Git 管理対象外です。パスワードは書かないでください）。
+
+   ```powershell
+   # 永続化する場合（リポジトリ直下の .env に保存）
+   Copy-Item .env.sample .env
+   # または開いている PowerShell ウィンドウだけで設定する場合
+   $env:COPILOT_MASTER_ACCOUNT = "普段のアカウント@contoso.com";
+   $env:COPILOT_REPORT_ACCOUNT = "Exchange管理者アカウント@contoso.com";
+   ```
 
 2. 所属の一覧 `data/dept-master.csv` を用意します。
    - **Entra ID（Microsoft Graph）からライセンス保有者の所属とライセンス数を一括取得する場合**（手元に一覧ファイルがない場合）:

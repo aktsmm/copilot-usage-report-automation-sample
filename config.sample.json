@@ -10,6 +10,7 @@
   "dataDirectory": "./output",
   "masterPath": "./data/dept-master.csv",
   "masterSourceMode": "localCsv",
+  "useExistingConsent": false,
   "copilotSkuPartNumbers": ["Microsoft_365_Copilot"],
   "emptyDepartmentLabel": "",
   "minUsers": 3

@@ -84,7 +84,7 @@ try {
     $stepWatch = [Diagnostics.Stopwatch]::StartNew()
     $inputPath = $source.InputPath
     if ($useGraphMaster -and $Apply) {
-        $masterArgs = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]$DisconnectFirst; UseExistingConsent = [bool]$UseExistingConsent } + $childCommon
+        $masterArgs = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]$DisconnectFirst; UseExistingConsent = [bool]($UseExistingConsent -or $config.UseExistingConsent) } + $childCommon
         if ($MasterPath) { $masterArgs.OutputPath = $MasterPath }
         $masterResult = & (Join-Path $PSScriptRoot 'Get-DepartmentMaster.ps1') @masterArgs
         $run['Licenses'] = @($masterResult.Skus)

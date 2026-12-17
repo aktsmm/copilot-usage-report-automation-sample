@@ -75,9 +75,10 @@ if (-not (Test-Path -LiteralPath $masterDirectory -PathType Container)) { [void]
 $summaryDirectory = Join-Path $config.DataDirectory 'summary'
 if (-not (Test-Path -LiteralPath $summaryDirectory -PathType Container)) { [void](New-Item -ItemType Directory -Path $summaryDirectory) }
 
-$useExisting = [bool]($UseExistingConsent -or $config.DirectoryScopes.Count -eq 0)
+$useExisting = [bool]($UseExistingConsent -or $config.UseExistingConsent -or $config.DirectoryScopes.Count -eq 0)
 $scopesToRequest = if ($useExisting) { @() } else { @($config.DirectoryScopes) }
-[void](Connect-ReportGraph -Config $config -Scopes $scopesToRequest -DisconnectFirst:$DisconnectFirst -UseExistingConsent:$useExisting)
+$accountHint = Get-ConfiguredAccountHint -Purpose 'Master' -ConfigPath $ConfigPath
+[void](Connect-ReportGraph -Config $config -Scopes $scopesToRequest -DisconnectFirst:$DisconnectFirst -UseExistingConsent:$useExisting -AccountHint $accountHint)
 
 # 1. ライセンス情報（subscribedSkus）の取得と集計
 $skuStats = [Collections.Generic.List[object]]::new()

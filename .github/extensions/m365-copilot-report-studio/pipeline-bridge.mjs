@@ -20,6 +20,7 @@ const DEFAULT_CONFIG = {
     sourceMode: "auto",
     publishMode: "auto",
     masterSourceMode: "localCsv",
+    useExistingConsent: false,
     emptyDepartmentLabel: "",
     siteUrl: "",
     localPublishDirectory: "",
@@ -31,6 +32,7 @@ const CONFIG_VALIDATORS = {
     sourceMode: (v) => SOURCE_MODES.includes(v) || "sourceMode は、auto、graph、localCsv のどれかにしてください。",
     publishMode: (v) => PUBLISH_MODES.includes(v) || "publishMode は、auto、graph、localFolder、prepareOnly のどれかにしてください。",
     masterSourceMode: (v) => MASTER_SOURCE_MODES.includes(v) || "masterSourceMode は、localCsv または graph にしてください。",
+    useExistingConsent: (v) => typeof v === "boolean" || "useExistingConsent は、true か false で指定してください。",
     emptyDepartmentLabel: (v) =>
         typeof v === "string" && v.length <= 60 && !/[@<>:"/\\|?*\x00-\x1f]/.test(v) ||
         "emptyDepartmentLabel に使えない文字が含まれています。",
@@ -71,6 +73,13 @@ export function sanitizeRun(raw) {
         countsMatch: raw.CountsMatch === true,
         departments: pickDepartments(raw.Departments).map((d) => ({ department: str(d.Department, 120), rows: num(d.Rows) })),
         uploads: pickDepartments(raw.Uploads).map((d) => ({ department: str(d.Department, 120), rows: num(d.Rows), status: str(d.Status, 30), replaced: d.Replaced === true })),
+        licenses: pickDepartments(raw.Licenses).slice(0, 10).map((l) => ({
+            skuPartNumber: str(l.SkuPartNumber, 80),
+            enabledUnits: num(l.EnabledUnits),
+            consumedUnits: num(l.ConsumedUnits),
+            availableUnits: num(l.AvailableUnits),
+            assignmentRatePercent: num(l.AssignmentRatePercent),
+        })),
         top: pickDepartments(raw.Top).slice(0, 3).map((d) => ({ department: str(d.Department, 120), users: num(d.Users), totalPrompts: num(d.TotalPrompts), promptsPerUser: num(d.PromptsPerUser) })),
         surge: pickDepartments(raw.Surge).slice(0, 3).map((d) => ({ department: str(d.Department, 120), previous: num(d.Previous), current: num(d.Current), growthRate: num(d.GrowthRate) })),
         summaryMarkdown: summaryName(raw.SummaryMarkdown),
@@ -134,6 +143,8 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
     };
     const configPath = path.join(repoRoot, "config.json");
     const samplePath = path.join(repoRoot, "config.sample.json");
+    const envFilePath = path.join(repoRoot, ".env");
+    const envSamplePath = path.join(repoRoot, ".env.sample");
     const explicitPwsh = typeof pwsh === "string" && pwsh !== "" && pwsh !== "auto";
     let activeShell = explicitPwsh ? pwsh : "pwsh";
     const canFallback = !explicitPwsh && Boolean(fallbackPwsh);
@@ -214,6 +225,37 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
         }
     }
 
+    async function readAccountHints() {
+        const map = {};
+        let envFileExists = false;
+        try {
+            const text = (await fs.readFile(envFilePath, "utf8")).replace(/^\uFEFF/, "");
+            envFileExists = true;
+            for (const rawLine of text.split(/\r?\n/)) {
+                const line = rawLine.trim();
+                if (!line || line.startsWith("#")) continue;
+                const eq = line.indexOf("=");
+                if (eq <= 0) continue;
+                const key = line.slice(0, eq).trim().toUpperCase();
+                let val = line.slice(eq + 1).trim();
+                if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+                    if (val.length >= 2) val = val.slice(1, -1).trim();
+                }
+                if (!(key in map)) map[key] = val;
+            }
+        } catch {
+            envFileExists = false;
+        }
+        const hasVar = (name) => Boolean((process.env[name] ?? map[name] ?? "").trim());
+        // メールアドレス文字列そのものは画面や応答に出さず、設定有無（真偽値）だけを返す。
+        return {
+            envFileExists,
+            master: hasVar("COPILOT_MASTER_ACCOUNT"),
+            report: hasVar("COPILOT_REPORT_ACCOUNT"),
+            publish: hasVar("COPILOT_PUBLISH_ACCOUNT"),
+        };
+    }
+
     async function getStatus() {
         const state = await readConfig();
         const input = await latestInput(state.inputDirectory);
@@ -224,6 +266,7 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
         return {
             configExists: state.exists,
             masterExists: await fileExists(state.masterPath),
+            accountHints: await readAccountHints(),
             config: state.config,
             input,
             resolved: modes,
@@ -365,6 +408,10 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
         if (!(await fileExists(configPath))) {
             await fs.copyFile(samplePath, configPath);
             created.push("config.json");
+        }
+        if (!(await fileExists(envFilePath)) && (await fileExists(envSamplePath))) {
+            await fs.copyFile(envSamplePath, envFilePath);
+            created.push(".env");
         }
         const state = await readConfig();
         const masterSample = path.join(repoRoot, "data", "dept-master.sample.csv");

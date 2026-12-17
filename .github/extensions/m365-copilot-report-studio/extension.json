@@ -17,12 +17,15 @@
         },
         {
           "name": "update_config",
-          "description": "config.json の許可された項目だけを保存する（sourceMode、publishMode、siteUrl、localPublishDirectory、minUsers）。",
+          "description": "config.json の許可された項目だけを保存する（sourceMode、publishMode、masterSourceMode、useExistingConsent、emptyDepartmentLabel、siteUrl、localPublishDirectory、minUsers）。",
           "inputSchema": {
             "type": "object",
             "properties": {
               "sourceMode": { "type": "string", "enum": ["auto", "graph", "localCsv"] },
               "publishMode": { "type": "string", "enum": ["auto", "graph", "localFolder", "prepareOnly"] },
+              "masterSourceMode": { "type": "string", "enum": ["localCsv", "graph"] },
+              "useExistingConsent": { "type": "boolean" },
+              "emptyDepartmentLabel": { "type": "string", "maxLength": 60 },
               "siteUrl": { "type": "string", "maxLength": 300 },
               "localPublishDirectory": { "type": "string", "maxLength": 260 },
               "minUsers": { "type": "integer", "minimum": 1, "maximum": 1000 }

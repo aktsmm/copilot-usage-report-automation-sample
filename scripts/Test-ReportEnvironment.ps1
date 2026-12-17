@@ -78,8 +78,17 @@ if ($null -ne $effectiveConfig) {
         else { Add-Check 'localPublishDirectory' 'NG' '設定されたフォルダーが見つかりません。' }
     } else { Add-Check 'localPublishDirectory' 'Info' '未設定です（同期フォルダーへ配置するプラン C・D では、設定が必要です）。' }
     if (Test-Path -LiteralPath $effectiveConfig.MasterPath -PathType Leaf) { Add-Check '所属の一覧' 'OK' '見つかりました。' }
+    elseif ($effectiveConfig.MasterSourceMode -eq 'graph') { Add-Check '所属の一覧' 'OK' 'masterSourceMode=graph（本実行時に Graph から一括取得します）' }
     else { Add-Check '所属の一覧' 'Info' "まだ配置されていません（$($effectiveConfig.MasterPath)）。" }
 }
+
+$hintMaster = [bool](Get-ConfiguredAccountHint -Purpose 'Master' -ConfigPath $ConfigPath)
+$hintReport = [bool](Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $ConfigPath)
+$hintPublish = [bool](Get-ConfiguredAccountHint -Purpose 'Publish' -ConfigPath $ConfigPath)
+$hintSummary = "所属取得=" + $(if ($hintMaster) { '設定あり' } else { '未設定' }) +
+               "、レポート取得=" + $(if ($hintReport) { '設定あり' } else { '未設定' }) +
+               "、SPO配置=" + $(if ($hintPublish) { '設定あり' } else { '未設定' })
+Add-Check 'アカウント自動選択（.env / 環境変数）' 'Info' ($hintSummary + '（設定すると LoginHint と自動切り替えが有効になります）')
 
 # 4. Graph の確認（-CheckGraph のときだけ）
 $check1 = 'Skipped'
@@ -88,7 +97,8 @@ if ($CheckGraph) {
     if ($null -eq $graphModule) { throw 'Microsoft.Graph.Authentication が未導入のため、-CheckGraph は実行できません。' }
     if ($null -eq $effectiveConfig) { throw '設定ファイルを読み込めないため、-CheckGraph は実行できません。' }
     try {
-        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst)
+        $reportHint = Get-ConfiguredAccountHint -Purpose 'Report' -ConfigPath $ConfigPath
+        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Reports.Read.All') -DisconnectFirst:$DisconnectFirst -AccountHint $reportHint)
         $response = Invoke-ReportGraphRequest -Uri "/copilot/reports/getMicrosoft365CopilotUsageUserDetail(period='D28')"
         if ($response.Status -eq 200) { $check1 = 'OK'; Add-Check '確認① レポートの取得（Reports.Read.All）' 'OK' 'HTTP 200。Graph で取得できます。' }
         else {
@@ -100,7 +110,8 @@ if ($CheckGraph) {
         Add-Check '確認① レポートの取得（Reports.Read.All）' 'NG' ([regex]::Replace($_.Exception.Message, '[^\s"''<>]+@[^\s"''<>]+', '<redacted>'))
     }
     try {
-        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Files.ReadWrite.All') -DisconnectFirst:$SwitchAccount)
+        $publishHint = Get-ConfiguredAccountHint -Purpose 'Publish' -ConfigPath $ConfigPath
+        [void](Connect-ReportGraph -Config $effectiveConfig -Scopes @('Files.ReadWrite.All') -DisconnectFirst:$SwitchAccount -AccountHint $publishHint)
         $check2 = 'OK'
         Add-Check '確認② ファイルの配置（Files.ReadWrite.All）' 'OK' 'サインインでき、スコープが付いています。Graph で SharePoint へ配置できます（配置先のサイトへの書き込み権限は、実行時に確認します）。'
     } catch {
