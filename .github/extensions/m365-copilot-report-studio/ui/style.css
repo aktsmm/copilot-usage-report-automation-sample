@@ -54,3 +54,13 @@ select, input { font: inherit; padding: 5px 8px; border: 1px solid var(--border-
 .status.OK { color: #1a7f37; } .status.NG { color: #cf222e; } .status.Info, .status.Skipped { color: var(--text-color-muted, #59636e); }
 .md h3, .md h4 { margin: 10px 0 4px; }
 .md p { margin: 4px 0; }
+.banner { border-radius: 8px; padding: 10px 14px; margin: 10px 0 14px; font-weight: 600; border: 1px solid var(--border-color-default, #d0d7de); }
+.banner.ready { background: #dafbe1; border-color: #4ac26b; color: #116329; }
+.banner.setup { background: #ddf4ff; border-color: #54aeff; color: #0550ae; }
+.hero-section { border-width: 2px; border-color: #54aeff; }
+.btn-link { display: inline-block; text-decoration: none; font-weight: 600; padding: 7px 14px; border-radius: 6px; background: #1a7f37; color: #ffffff; margin: 6px 0 10px; }
+.btn-link:hover { opacity: 0.92; }
+.settings-summary { cursor: pointer; font-size: 16px; font-weight: 600; padding: 2px 0; }
+.settings-body { margin-top: 12px; }
+.sep { border: 0; border-top: 1px solid var(--border-color-default, #d0d7de); margin: 16px 0; }
+

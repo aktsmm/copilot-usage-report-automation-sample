@@ -92,6 +92,7 @@ export function createStudioServer({ bridge, uiDirectory, log = () => {} }) {
             }
         }
         if (pathname === "/api/config") return sendJson(res, 200, await bridge.updateConfig(body));
+        if (pathname === "/api/accounts") return sendJson(res, 200, await bridge.updateAccountHints(body));
         if (pathname === "/api/prepare-sample") return sendJson(res, 200, await bridge.prepareSample());
         if (pathname === "/api/run" || pathname === "/api/check") {
             if (bridge.isRunning()) throw new BridgeError("busy", "別の実行が進行中です。終わるまで、お待ちください。");
@@ -123,6 +124,19 @@ export function createStudioServer({ bridge, uiDirectory, log = () => {} }) {
                 return res.end(html);
             }
             if (url.pathname === "/api/status") return sendJson(res, 200, await bridge.getStatus());
+            if (url.pathname === "/latest-summary.html") {
+                const summaryHtml = await bridge.readSummaryHtml?.();
+                if (!summaryHtml) return sendJson(res, 404, { error: "サマリー HTML がまだ作成されていません。" });
+                res.writeHead(200, {
+                    "Cache-Control": "no-store",
+                    "X-Content-Type-Options": "nosniff",
+                    "Referrer-Policy": "no-referrer",
+                    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+                    "Content-Type": "text/html; charset=utf-8",
+                    "Content-Length": Buffer.byteLength(summaryHtml),
+                });
+                return res.end(summaryHtml);
+            }
             const asset = STATIC_FILES[url.pathname];
             if (asset) {
                 const body = assets.get(asset[0]);

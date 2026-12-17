@@ -13,6 +13,7 @@ const STEP_MARK = { start: "…", done: "✓", skipped: "－", failed: "✗" };
 let latest = null;
 let polling = null;
 let applyArmedUntil = 0;
+let settingsUserToggled = false;
 
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
@@ -73,12 +74,46 @@ function renderInput(status) {
   if (status.latestCheck) add("直近の権限チェック", `${status.latestCheck.checkedAt}（推奨: ${status.latestCheck.recommendedPlan}）`);
 }
 
+function renderBannerAndSettingsState(status) {
+  const banner = $("readyBanner");
+  const details = $("settingsDetails");
+  const title = $("settingsTitle");
+  if (status.configExists) {
+    const hints = status.accountHints || {};
+    const authNote = status.resolved.source === "graph" || status.config.masterSourceMode === "graph"
+      ? (hints.master || hints.report ? "（アカウント自動選択も設定済み ✓）" : "（実行時にブラウザーサインインが開きます）")
+      : "（サインイン不要のローカル構成）";
+    banner.className = "banner ready";
+    banner.textContent = `✓ 設定はこのフォルダーに保存済みです${authNote}。今月分は下の「▶ 今月分を本実行」ボタンを押すだけで実行できます！`;
+    title.textContent = "4. 初期設定・アカウント自動切替・権限チェック（保存済み ✓ — 変更時のみクリックして開く）";
+    if (!settingsUserToggled) details.open = false;
+  } else {
+    banner.className = "banner setup";
+    banner.textContent = "初回セットアップ：まずは「サンプルデータでお試し準備」を押して試すか、下の「4. 初期設定」を保存してください（一度保存すれば次回からはボタン 1 つで実行できます）。";
+    title.textContent = "4. 初期設定・アカウント自動切替・権限チェック（初回設定）";
+    if (!settingsUserToggled) details.open = true;
+  }
+  const acctForm = $("accountForm");
+  if (acctForm && status.accountHints) {
+    const h = status.accountHints;
+    acctForm.elements.masterAccount.placeholder = h.master ? "現在: 設定あり ✓（変更する場合のみ入力）" : "例: user@contoso.com";
+    acctForm.elements.reportAccount.placeholder = h.report ? "現在: 設定あり ✓（変更する場合のみ入力）" : "例: exchange-admin@contoso.com";
+    acctForm.elements.publishAccount.placeholder = h.publish ? "現在: 設定あり ✓（変更する場合のみ入力）" : "PC同期フォルダー配置（プランC・D）では空欄のままでOK";
+  }
+}
+
 function renderSteps(status) {
+  const showStep0 = status.config && status.config.masterSourceMode === "graph";
+  const step0Item = $("step0Item");
+  if (step0Item) step0Item.hidden = !showStep0;
   const steps = status.job && status.job.kind === "pipeline" && status.job.state === "running" ? status.job.steps : [];
   const finished = status.latestRun && !(status.job && status.job.state === "running") ? status.latestRun.steps : [];
   const source = steps.length ? steps : finished;
   for (const li of $("steps").querySelectorAll("li")) {
-    const entry = source.find((s) => String(s.step) === li.dataset.step);
+    let entry = source.find((s) => String(s.step) === li.dataset.step);
+    if (!entry && li.dataset.step === "0" && showStep0 && status.latestRun && status.latestRun.state === "Succeeded" && !(status.job && status.job.state === "running")) {
+      entry = { status: status.latestRun.apply ? "done" : "skipped" };
+    }
     const state = entry ? entry.status : "";
     li.className = state === "start" ? "running" : state;
     li.querySelector(".mark").textContent = STEP_MARK[state] || "・";
@@ -123,6 +158,15 @@ function renderResult(status) {
   }
   const check = run.countsMatch ? "✓ 一致" : "✗ 不一致（公開を止めてください）";
   body.append(el("p", { class: "message " + (run.countsMatch ? "ok" : "error"), textContent: `総件数 ${fmt(run.inputRows)} = 公開 ${fmt(run.publicRows)} + 隔離 ${fmt(run.quarantineCount)}　${check}` }));
+  if (run.summaryHtml) {
+    body.append(el("div", null, el("a", {
+      class: "btn-link",
+      href: "/latest-summary.html",
+      target: "_blank",
+      rel: "noopener noreferrer",
+      textContent: "📊 完成したサマリーレポート（HTML）を別タブで開く",
+    })));
+  }
   if (run.quarantineCount > 0) body.append(el("p", { class: "muted", textContent: "隔離した行（所属の一覧にない、部門が空、UPN の重複など）は、公開されません。隔離 CSV は、output/quarantine に残ります（個人情報を含むため、共有しないでください）。" }));
 
   if (Array.isArray(run.licenses) && run.licenses.length) {
@@ -181,12 +225,15 @@ function render(status) {
   latest = status;
   const running = !!(status.job && status.job.state === "running");
   renderBadges(status);
+  renderBannerAndSettingsState(status);
   renderInput(status);
   renderSteps(status);
   renderResult(status);
   renderChecks(status);
   fillForm(status);
-  for (const id of ["sampleButton", "dryRunButton", "applyButton", "saveButton", "checkLocalButton", "checkGraphButton"]) $(id).disabled = running;
+  for (const id of ["sampleButton", "dryRunButton", "applyButton", "saveButton", "checkLocalButton", "checkGraphButton", "saveAccountButton", "clearAccountButton"]) {
+    if ($(id)) $(id).disabled = running;
+  }
   if (running) setMessage("runMessage", status.job.kind === "pipeline" ? "実行中です…（Graph を使う場合は、ブラウザーのサインインが開くことがあります）" : "診断中です…（サインインが必要な場合があります）");
   else if (status.job && status.job.state === "failed") setMessage("runMessage", status.job.message || "失敗しました。", "error");
   else if (status.job && status.job.state === "done") setMessage("runMessage", "完了しました。", "ok");
@@ -217,14 +264,15 @@ $("applyButton").addEventListener("click", () => {
     applyArmedUntil = Date.now() + 6000;
     button.textContent = "もう一度押すと、本実行します";
     button.classList.add("confirm");
-    setTimeout(() => { if (Date.now() >= applyArmedUntil) { button.textContent = "本実行"; button.classList.remove("confirm"); } }, 6100);
+    setTimeout(() => { if (Date.now() >= applyArmedUntil) { button.textContent = "▶ 今月分を本実行"; button.classList.remove("confirm"); } }, 6100);
     return;
   }
   applyArmedUntil = 0;
-  button.textContent = "本実行";
+  button.textContent = "▶ 今月分を本実行";
   button.classList.remove("confirm");
   start("/api/run", { dryRun: false });
 });
+$("settingsDetails").addEventListener("toggle", () => { settingsUserToggled = true; });
 $("checkLocalButton").addEventListener("click", () => start("/api/check", { checkGraph: false }));
 $("checkGraphButton").addEventListener("click", () => start("/api/check", { checkGraph: true }));
 $("configForm").addEventListener("input", () => { $("configForm").dataset.dirty = "1"; });
@@ -233,6 +281,7 @@ $("configForm").addEventListener("submit", async (event) => {
   const f = $("configForm").elements;
   const minUsers = Number(f.minUsers.value);
   try {
+    settingsUserToggled = false;
     render(await api("/api/config", {
       sourceMode: f.sourceMode.value,
       publishMode: f.publishMode.value,
@@ -245,7 +294,37 @@ $("configForm").addEventListener("submit", async (event) => {
     }));
     $("configForm").dataset.dirty = "0";
     setMessage("configMessage", "設定を保存しました。", "ok");
+    setMessage("runMessage", "設定を保存しました！上の「▶ 今月分を本実行」または「確認だけ（dry-run）」から実行できます。", "ok");
   } catch (error) { setMessage("configMessage", error.message, "error"); }
+});
+$("accountForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const f = $("accountForm").elements;
+  const payload = {};
+  if (f.masterAccount.value.trim() !== "") payload.masterAccount = f.masterAccount.value.trim();
+  if (f.reportAccount.value.trim() !== "") payload.reportAccount = f.reportAccount.value.trim();
+  if (f.publishAccount.value.trim() !== "") payload.publishAccount = f.publishAccount.value.trim();
+  if (Object.keys(payload).length === 0) {
+    setMessage("accountMessage", "変更する欄にメールアドレスを入力してから保存してください（全消去は「アカウント設定をクリア」を押します）。", "error");
+    return;
+  }
+  try {
+    render(await api("/api/accounts", payload));
+    f.masterAccount.value = "";
+    f.reportAccount.value = "";
+    f.publishAccount.value = "";
+    setMessage("accountMessage", ".env にアカウント自動選択設定を保存しました（画面にはマスク表示されます）。", "ok");
+  } catch (error) { setMessage("accountMessage", error.message, "error"); }
+});
+$("clearAccountButton").addEventListener("click", async () => {
+  try {
+    render(await api("/api/accounts", { masterAccount: "", reportAccount: "", publishAccount: "" }));
+    const f = $("accountForm").elements;
+    f.masterAccount.value = "";
+    f.reportAccount.value = "";
+    f.publishAccount.value = "";
+    setMessage("accountMessage", ".env のアカウント設定をすべてクリアしました。", "ok");
+  } catch (error) { setMessage("accountMessage", error.message, "error"); }
 });
 
 refresh();

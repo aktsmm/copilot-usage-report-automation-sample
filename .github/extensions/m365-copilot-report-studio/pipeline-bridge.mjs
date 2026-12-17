@@ -277,6 +277,88 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
         };
     }
 
+    async function readSummaryHtml() {
+        const state = await readConfig();
+        const summaryDirectory = path.join(state.dataDirectory, "summary");
+        const candidates = ["latest-summary.html"];
+        const latestRun = await readJson(path.join(summaryDirectory, "latest-run.json"));
+        if (typeof latestRun?.SummaryHtml === "string" && SUMMARY_NAME.test(latestRun.SummaryHtml)) {
+            candidates.push(latestRun.SummaryHtml);
+        }
+        for (const name of candidates) {
+            const target = path.join(summaryDirectory, name);
+            if (path.dirname(target) !== summaryDirectory) continue;
+            try {
+                return (await fs.readFile(target, "utf8")).replace(/^\uFEFF/, "");
+            } catch {
+                // try next candidate
+            }
+        }
+        return null;
+    }
+
+    async function updateAccountHints(input) {
+        if (!input || typeof input !== "object" || Array.isArray(input)) {
+            throw new BridgeError("invalid_accounts", "アカウント設定は、オブジェクトで指定してください。");
+        }
+        if (running) throw new BridgeError("busy", "実行中は、アカウント設定を変更できません。");
+        const keyMap = {
+            masterAccount: "COPILOT_MASTER_ACCOUNT",
+            reportAccount: "COPILOT_REPORT_ACCOUNT",
+            publishAccount: "COPILOT_PUBLISH_ACCOUNT",
+        };
+        const keys = Object.keys(input);
+        if (keys.length === 0) throw new BridgeError("invalid_accounts", "保存する項目がありません。");
+        for (const key of keys) {
+            if (!(key in keyMap)) throw new BridgeError("invalid_accounts", `この項目は変更できません: ${key}`);
+            const val = input[key];
+            if (typeof val !== "string" || val.length > 200) {
+                throw new BridgeError("invalid_accounts", `${key} の形式が正しくありません。`);
+            }
+            const trimmed = val.trim();
+            if (trimmed !== "" && !/^[^\s"'<>@\x00-\x1f]+@[^\s"'<>@\x00-\x1f]+\.[^\s"'<>@\x00-\x1f]+$/.test(trimmed)) {
+                throw new BridgeError("invalid_accounts", "メールアドレス（UPN）の形式で入力してください（クリアする場合は空欄にします）。");
+            }
+        }
+        const current = {
+            COPILOT_MASTER_ACCOUNT: "",
+            COPILOT_REPORT_ACCOUNT: "",
+            COPILOT_PUBLISH_ACCOUNT: "",
+        };
+        try {
+            const existingText = (await fs.readFile(envFilePath, "utf8")).replace(/^\uFEFF/, "");
+            for (const rawLine of existingText.split(/\r?\n/)) {
+                const line = rawLine.trim();
+                if (!line || line.startsWith("#")) continue;
+                const eq = line.indexOf("=");
+                if (eq <= 0) continue;
+                const k = line.slice(0, eq).trim().toUpperCase();
+                let v = line.slice(eq + 1).trim();
+                if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+                    if (v.length >= 2) v = v.slice(1, -1).trim();
+                }
+                if (k in current) current[k] = v;
+            }
+        } catch {
+            // create new .env
+        }
+        for (const key of keys) {
+            current[keyMap[key]] = input[key].trim();
+        }
+        const outLines = [
+            "# サインイン自動選択・自動切替用のアカウント設定（Git 管理対象外・パスワードは書かないでください）",
+            `COPILOT_MASTER_ACCOUNT=${current.COPILOT_MASTER_ACCOUNT}`,
+            `COPILOT_REPORT_ACCOUNT=${current.COPILOT_REPORT_ACCOUNT}`,
+            `COPILOT_PUBLISH_ACCOUNT=${current.COPILOT_PUBLISH_ACCOUNT}`,
+            "",
+        ];
+        const temporary = `${envFilePath}.${process.pid}.tmp`;
+        await fs.writeFile(temporary, outLines.join("\n"), "utf8");
+        await fs.rename(temporary, envFilePath);
+        log(".env のアカウント自動選択設定を更新しました。");
+        return getStatus();
+    }
+
     async function updateConfig(input) {
         if (!input || typeof input !== "object" || Array.isArray(input)) throw new BridgeError("invalid_config", "設定は、オブジェクトで指定してください。");
         const keys = Object.keys(input);
@@ -387,13 +469,14 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
     // 表示するのは、ステップの進行を示す行だけ。ほかの出力は、捨てる。
     // 子プロセスの出力は、コンソールの文字コード（Windows では cp932）で届くため、ステップ名は番号から固定の文字列にする。
     const STEP_TITLES = {
+        0: "所属一覧とライセンス数の一括取得（Graph）",
         1: "取得（Graph）または input の CSV の取り込み",
         2: "部門別出力・隔離・公開前の検査",
         3: "配置（SharePoint または同期フォルダー）",
         4: "サマリーの作成",
     };
     function pipelineLine(line, current) {
-        const match = /^##STEP ([1-4])\/4 (start|done|skipped)\b/.exec(line);
+        const match = /^##STEP ([0-4])\/4 (start|done|skipped)\b/.exec(line);
         if (!match) return;
         const step = Number(match[1]);
         const existing = current.steps.find((s) => s.step === step);
@@ -456,5 +539,5 @@ export function createBridge({ repoRoot, pwsh, fallbackPwsh = process.platform =
         return { ...status, job: { kind: result.kind, state: result.state, startedAt: result.startedAt, steps: result.steps, message: result.message } };
     }
 
-    return { getStatus, prepareSample, updateConfig, runPipeline, runEnvironmentCheck, isRunning: () => running };
+    return { getStatus, prepareSample, updateConfig, updateAccountHints, readSummaryHtml, runPipeline, runEnvironmentCheck, isRunning: () => running };
 }

@@ -84,11 +84,15 @@ try {
     $stepWatch = [Diagnostics.Stopwatch]::StartNew()
     $inputPath = $source.InputPath
     if ($useGraphMaster -and $Apply) {
+        Write-Host '##STEP 0/4 start Graph から所属一覧とライセンス数を一括取得'
         $masterArgs = @{ Apply = $true; Force = $true; DisconnectFirst = [bool]$DisconnectFirst; UseExistingConsent = [bool]($UseExistingConsent -or $config.UseExistingConsent) } + $childCommon
         if ($MasterPath) { $masterArgs.OutputPath = $MasterPath }
         $masterResult = & (Join-Path $PSScriptRoot 'Get-DepartmentMaster.ps1') @masterArgs
         $run['Licenses'] = @($masterResult.Skus)
         $didDisconnect = $true
+        Write-Host '##STEP 0/4 done Graph から所属一覧とライセンス数を一括取得'
+    } elseif ($useGraphMaster) {
+        Write-Host '##STEP 0/4 skipped 所属一覧とライセンス数の一括取得（dry-run）'
     }
     if ($source.Mode -eq 'graph') {
         if ($Apply) {
